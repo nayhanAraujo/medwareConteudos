@@ -5,12 +5,13 @@ export type GestureHand = Landmark[]
 
 export const trackingGapMs = 250
 const holdMs = 100
-const closeRatio = 0.28
-const openRatio = 0.42
+const closeRatio = 0.34
+const openRatio = 0.48
 
 export function pinchRatio(hand: GestureHand, aspect: number) {
+  // Estimated depth is noisier than image coordinates when the hand appears small.
   const distance = (a: Landmark, b: Landmark) =>
-    Math.hypot((a.x - b.x) * aspect, a.y - b.y, (a.z - b.z) * aspect)
+    Math.hypot((a.x - b.x) * aspect, a.y - b.y, (a.z - b.z) * aspect * 0.35)
   const wrist = hand[0], thumb = hand[4], index = hand[8], palm = hand[9]
   if (!wrist || !thumb || !index || !palm) return null
   const palmSize = distance(wrist, palm)

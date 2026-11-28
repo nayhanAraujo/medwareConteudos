@@ -17,6 +17,7 @@ const outline = ref<DOMRect | null>(null)
 const line = ref<{ x: number; y: number; width: number } | null>(null)
 const grabbed = ref<string | null>(null)
 const pinch = createPinch()
+const trackingHint = ref('')
 const zone = '(min-width: 1024px)'
 
 let screen: MediaQueryList
@@ -33,6 +34,7 @@ let dragSections: { id: string; items: string[] }[] = []
 let smooth: GesturePoint | null = null
 
 function reset() {
+  trackingHint.value = ''
   pinch.reset()
   cursor.value = null
   smooth = null
@@ -96,14 +98,18 @@ function updateHand(hand: GestureHand | null, timestamp: number, aspect: number)
   const action = pinch.sample(ratio, timestamp)
   if (!index || action === 'lost') {
     reset()
+    trackingHint.value = 'Mostre a mão aberta à câmera para começar.'
     return
   }
+  const wrist = hand?.[0], palm = hand?.[9]
+  const palmSize = wrist && palm ? Math.hypot((palm.x - wrist.x) * aspect, palm.y - wrist.y) : 0
+  trackingHint.value = palmSize < 0.085 ? 'A mão aparece pequena. Aproxime-a um pouco da câmera para facilitar a pinça.' : ''
 
   // A smaller active area in the image lets the cursor reach the viewport edges comfortably.
-  const map = (value: number, size: number) => Math.max(0, Math.min(size - 1, (value - 0.1) / 0.8 * size))
+  const map = (value: number, size: number) => Math.max(0, Math.min(size - 1, (value - 0.04) / 0.92 * size))
   const x = map(1 - index.x, window.innerWidth)
   const y = map(index.y, window.innerHeight)
-  smooth = smooth ? { x: smooth.x + (x - smooth.x) * 0.42, y: smooth.y + (y - smooth.y) * 0.42 } : { x, y }
+  smooth = smooth ? { x: smooth.x + (x - smooth.x) * 0.24, y: smooth.y + (y - smooth.y) * 0.24 } : { x, y }
   cursor.value = smooth
 
   const target = targetAt(smooth)
@@ -139,8 +145,8 @@ function render() {
   if (grabbed.value && cursor.value) {
     const y = cursor.value.y
     const edge = 64
-    if (y < edge) window.scrollBy(0, -Math.ceil((edge - y) / 6))
-    else if (y > window.innerHeight - edge) window.scrollBy(0, Math.ceil((y - window.innerHeight + edge) / 6))
+    if (y < edge) window.scrollBy(0, -Math.ceil((edge - y) / 16))
+    else if (y > window.innerHeight - edge) window.scrollBy(0, Math.ceil((y - window.innerHeight + edge) / 16))
   }
   const currentVideo = video.value
   const currentWorker = worker
@@ -184,7 +190,7 @@ async function start() {
   state.value = 'starting'
   try {
     const camera = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24 } },
+      video: { facingMode: 'user', width: { ideal: 960 }, height: { ideal: 720 }, frameRate: { ideal: 24 } },
       audio: false
     })
     if (currentGeneration !== generation) {
@@ -271,7 +277,7 @@ onBeforeUnmount(() => {
     <video v-show="state === 'ready'" ref="video" class="aspect-[4/3] w-32 -scale-x-100 rounded bg-black object-contain" muted playsinline aria-hidden="true" />
     <p v-if="suspended" role="status">{{ suspended }}</p>
     <p v-else-if="state === 'starting'" role="status">Aguardando câmera e reconhecimento de mãos…</p>
-    <p v-else-if="state === 'ready'" role="status">Câmera ativa. Aponte, faça a pinça para pegar e abra os dedos para soltar.</p>
+    <p v-else-if="state === 'ready'" role="status">{{ grabbed ? 'Medida selecionada. Abra os dedos sobre a linha de destino para soltar.' : trackingHint || 'Câmera ativa. Aponte, faça a pinça para pegar e abra os dedos para soltar.' }}</p>
     <p v-if="error" role="alert" class="text-ds-danger">{{ error }}</p>
   </section>
   <Teleport to="body">

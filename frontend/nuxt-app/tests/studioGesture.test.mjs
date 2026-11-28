@@ -45,6 +45,19 @@ test('pinch distance is normalized by palm size and camera aspect ratio', () => 
 })
 
 const sections = [{ id: 'left', items: ['weight', 'height', 'surface'] }, { id: 'right', items: [] }]
+test('a small hand can complete a stable pinch with noisy fingertip depth', () => {
+  const hand = []
+  hand[0] = { x: 0.5, y: 0.6, z: 0 }
+  hand[9] = { x: 0.5, y: 0.53, z: 0 }
+  hand[4] = { x: 0.51, y: 0.49, z: -0.02 }
+  hand[8] = { x: 0.50, y: 0.49, z: -0.05 }
+  const pinch = createPinch()
+  pinch.sample(0.65, 0)
+  pinch.sample(0.65, 110)
+  const ratio = pinchRatio(hand, 1.5)
+  pinch.sample(ratio, 160)
+  assert.equal(pinch.sample(ratio, 270), 'grab')
+})
 test('resolves downward reorder, cross-column and empty section using the same anchor', () => {
   assert.equal(resolveMeasureMove(sections, { sourceId: 'weight', sectionId: 'left', beforeItemId: 'surface' }), 1)
   assert.equal(resolveMeasureMove(sections, { sourceId: 'surface', sectionId: 'left', beforeItemId: 'weight' }), 0)
