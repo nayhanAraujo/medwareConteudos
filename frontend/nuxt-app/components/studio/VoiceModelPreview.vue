@@ -116,7 +116,9 @@ const grouped = computed(() => {
             >
               {{ ref.sexo }}: {{ ref.valorMin }}–{{ ref.valorMax }}
             </span>
-            <button v-if="normalities && field.id!=null" type="button" draggable="true" @dragstart.stop.prevent :disabled="disabled" @click.stop="emit('normality',String(field.id))" class="basis-full text-left text-xs text-ds-primary-accent underline">Editar normalidade</button>
+            <div v-if="normalities && field.id!=null" class="basis-full">
+              <StudioDsButton variant="secondary" draggable="true" @dragstart.stop.prevent :disabled="disabled" @click.stop="emit('normality',String(field.id))">Editar normalidade</StudioDsButton>
+            </div>
             <StudioActionMenu v-if="removable || movable" :label="`Ações de ${field.descricao || field.nome || 'medida'}`" :disabled="disabled">
               <details><summary>Detalhes da medida</summary><pre class="max-h-48 overflow-auto whitespace-pre-wrap text-xs">{{ JSON.stringify(field, null, 2) }}</pre></details>
             <button v-if="removable&&field.id!=null" type="button" :disabled="disabled" :aria-label="`Remover ${field.descricao || field.nome || 'medida'}`" class="ml-auto rounded border border-ds-divider px-2 py-1 text-xs disabled:opacity-50" @click="emit('remove',String(field.id))">Remover</button>

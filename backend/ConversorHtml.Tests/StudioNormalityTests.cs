@@ -24,6 +24,20 @@ public class StudioNormalityTests
     }
 
     [Fact]
+    public void MixedNormalityKeepsReferenceAndClassificationRowsInSeparateArrays()
+    {
+        var choice = StudioNormalities.Resolve(new("personalizada", "mista", null,
+            [new("F", 25.7m, 32.9m), new("F", 33m, 36m, "Leve")], "Observação"), []);
+        var field = new JsonObject { ["medida"] = "mm" };
+
+        StudioNormalities.WriteJson(field, choice);
+
+        Assert.Equal("25.7", field["referenciaNormalidade"]![0]!["valorMin"]!.ToString());
+        Assert.Equal("Leve", field["normalidades"]![0]!["descricao"]!.ToString());
+        Assert.Equal("Observação", field["comentario"]!.ToString());
+    }
+
+    [Fact]
     public void MissingReferenceAndOverlappingClassesAreRejected()
     {
         Assert.Throws<StudioException>(()=>StudioNormalities.Resolve(new("referencia","faixas",12,null,null),[]));

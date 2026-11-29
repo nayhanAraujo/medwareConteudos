@@ -34,6 +34,8 @@ public static class StudioNormalities
     {
         if (choice.Origem == "referencia")
         {
+            if (choice.Formato is not ("faixas" or "classes" or "comentario"))
+                throw new StudioException(400, "Formato de referência inválido.");
             var matching = references?.Where(r => r.Referencia == choice.Referencia).ToList() ?? [];
             if (matching.Count == 0) throw new StudioException(409, "A referência deixou de estar disponível para esta medida.");
             var rows = matching.Where(r => choice.Formato=="comentario" ? !string.IsNullOrWhiteSpace(r.Nota) :
@@ -46,7 +48,7 @@ public static class StudioNormalities
         }
         else if (choice.Origem != "personalizada" || choice.Referencia != null)
             throw new StudioException(400, "Origem da normalidade inválida.");
-        if (choice.Formato is not ("faixas" or "classes" or "comentario") || choice.Comentario?.Length > 2048)
+        if (choice.Formato is not ("faixas" or "classes" or "mista" or "comentario") || choice.Comentario?.Length > 2048)
             throw new StudioException(400, "Formato ou comentário inválido.");
         var ranges = choice.Faixas ?? [];
         if (choice.Formato == "comentario")
@@ -58,7 +60,7 @@ public static class StudioNormalities
         foreach (var r in ranges)
         {
             if (r is null || r.Sexo is not ("A" or "M" or "F") || (r.Min == null && r.Max == null) || r.Min > r.Max ||
-                (choice.Formato == "classes") != !string.IsNullOrWhiteSpace(r.Classe) || r.Classe?.Length > 120)
+                (choice.Formato != "mista" && (choice.Formato == "classes") != !string.IsNullOrWhiteSpace(r.Classe)) || r.Classe?.Length > 120)
                 throw new StudioException(400, "Confira a população, os limites e o nome de cada classe.");
         }
         for (var i = 0; i < ranges.Count; i++)
@@ -67,7 +69,9 @@ public static class StudioNormalities
             foreach (var b in ranges.Skip(i + 1))
             {
                 if (a.Sexo != b.Sexo && a.Sexo != "A" && b.Sexo != "A") continue;
-                if (choice.Formato == "faixas" || !(a.Max < b.Min || b.Max < a.Min))
+                var classified = !string.IsNullOrWhiteSpace(a.Classe);
+                if (classified != !string.IsNullOrWhiteSpace(b.Classe)) continue;
+                if (!classified || !(a.Max < b.Min || b.Max < a.Min))
                     throw new StudioException(400, "Existem faixas incompatíveis para a mesma população.");
             }
         }
@@ -81,15 +85,22 @@ public static class StudioNormalities
     public static void WriteJson(JsonObject field, StudioNormality value)
     {
         var ranges = new JsonArray();
+        var classes = new JsonArray();
         foreach (var r in value.Faixas ?? [])
         {
             var node = new JsonObject { ["sexo"] = r.Sexo, ["valorMin"] = r.Min?.ToString(CultureInfo.InvariantCulture),
                 ["valorMax"] = r.Max?.ToString(CultureInfo.InvariantCulture), ["unidadeMedida"] = field["medida"]?.DeepClone() };
-            if (value.Formato == "classes") { node["descricao"] = r.Classe; node["cor"] = Infrastructure.NormalidadeZonas.MapColor(r.Classe!); }
-            ranges.Add(node);
+            if (string.IsNullOrWhiteSpace(r.Classe))
+                ranges.Add(node);
+            else
+            {
+                node["descricao"] = r.Classe;
+                node["cor"] = Infrastructure.NormalidadeZonas.MapColor(r.Classe);
+                classes.Add(node);
+            }
         }
-        field["referenciaNormalidade"] = value.Formato == "faixas" ? ranges : new JsonArray();
-        field["normalidades"] = value.Formato == "classes" ? ranges : new JsonArray();
+        field["referenciaNormalidade"] = ranges;
+        field["normalidades"] = classes;
         field.Remove("normalidade"); field.Remove("classificacoes");
         if (value.Comentario is null) field.Remove("comentario"); else field["comentario"] = value.Comentario;
     }

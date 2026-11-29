@@ -3,14 +3,14 @@ import { describeVoiceChange, type VoiceChangeSection } from '~/utils/voiceChang
 import type {VoiceSessionResponse} from '~/types/voice'
 import type {RemovalBlock} from '~/utils/studioDependencies'
 import {isNormalityInstruction,normalitySummary} from '~/utils/studioNormality'
-import type {StudioNormality,StudioSection,StudioVariable} from '~/types/studioDraft'
+import type {StudioNormality,StudioSection,StudioVariable,StudioItem} from '~/types/studioDraft'
 import type { GestureSelection, MeasureMove } from '~/utils/studioGesture'
 const props=defineProps<{realtimeAvailable:boolean;busy:boolean;applying?:boolean;listening:boolean;speechSupported:boolean;speechError:string|null;transcript:string;download:()=>Promise<boolean>;measureNotice?:string;normalities?:boolean;gesturesEnabled?:boolean}>()
 const emit=defineEmits<{started:[response:VoiceSessionResponse];speak:[];stop:[];apply:[];upload:[file:File];blocked:[block:RemovalBlock];'update:transcript':[text:string]}>()
 const store=useVoiceSessionStore(),api=useApi(),voiceApi=useVoiceApi()
 const source=ref<'new'|'open'|'json'|'image'>('new'),sourceOpen=ref(false),creating=ref(false),error=ref(''),mode=ref('steps')
 const normalCatalog=ref<StudioVariable[]>([])
-const normalEdit=ref<{session:string; id:string; code?:number|null; section:string; name:string; unit:string; summary:string; current:StudioNormality|null; revision:number; hash:string; instruction?:string}|null>(null)
+const normalEdit=ref<{session:string; id:string; code?:number|null; section:string; name:string; unit:string; summary:string; item:StudioItem; current:StudioNormality|null; revision:number; hash:string; instruction?:string}|null>(null)
 const normalSpeech=ref('')
 const normalUndo=ref<number|null>(null)
 const normalTargets=computed(()=>snapshot(store.camposScript.camposScript).flatMap(s=>s.items.map(i=>({...i,section:s.name}))))
@@ -28,8 +28,11 @@ async function openNormality(id:string,instruction?:string){
     const node=latest.dependencies?.find(n=>n.itemId===id || n.sourceId===id)
     const field=store.camposScript.camposScript.find(f=>String(f.id)===id)
     if(!field || !latest.documentHash)throw Error('Medida indisponível.')
-    normalEdit.value={session,id,name:field.descricao || field.nome || 'Medida',unit:field.medida||'',section:node?.sectionName||'',code:current.codVariavel??node?.codVariavel,current:current.normality,revision:current.revision,hash:latest.documentHash,instruction,
-      summary:normalitySummary({id,codVariavel:null,exibirGrafico:false,imported:{position:0,properties:{...field}}})}
+    const variable = variables.data.find(v => v.codVariavel === (current.codVariavel ?? node?.codVariavel))
+    const item:StudioItem = { id, codVariavel:variable?.codVariavel ?? null, exibirGrafico:false, normality:current.normality,
+      imported:store.isImported || !variable ? { position:0, properties:{...field} } : undefined }
+    normalEdit.value={session,id,item,name:field.descricao || field.nome || 'Medida',unit:field.medida||'',section:node?.sectionName||'',code:current.codVariavel??node?.codVariavel,current:current.normality,revision:current.revision,hash:latest.documentHash,instruction,
+      summary:normalitySummary(item,variable)}
   }catch(e){error.value=e instanceof Error?e.message:'Falha ao consultar normalidade.'}finally{creating.value=false}
 }
 async function applyNormality(normality:StudioNormality|null,codVariavel?:number){
@@ -167,7 +170,7 @@ defineExpose({locate, receiveChoice})
 <template>
   <div class="space-y-5">
     <StudioNormalityTarget :selected="gestureSelection?.itemId" v-if="normalSpeech" :items="normalTargets" :instruction="normalSpeech" @choose="chooseNormalTarget" @close="normalSpeech=''" />
-    <StudioNormalityEditor v-if="normalEdit && normalEdit.session===store.sessionId" :name="normalEdit.name" :unit="normalEdit.unit" :section="normalEdit.section" :summary="normalEdit.summary" :catalog="normalCatalog" :variable="normalCatalog.find(v=>v.codVariavel===normalEdit?.code)" :current="normalEdit.current" :suggestion="normalEdit.instruction" :imported="store.isImported" :stale="normalEdit.revision!==store.revision" :busy="creating" :error="error" @close="normalEdit=null" @apply="applyNormality" />
+    <StudioNormalityEditor v-if="normalEdit && normalEdit.session===store.sessionId" :name="normalEdit.name" :unit="normalEdit.unit" :section="normalEdit.section" :item="normalEdit.item" :summary="normalEdit.summary" :catalog="normalCatalog" :variable="normalCatalog.find(v=>v.codVariavel===normalEdit?.code)" :current="normalEdit.current" :suggestion="normalEdit.instruction" :imported="store.isImported" :stale="normalEdit.revision!==store.revision" :busy="creating" :error="error" @close="normalEdit=null" @apply="applyNormality" />
     <StudioVoiceStart v-if="!store.sessionId || sourceOpen" v-model="source" :disabled="cannotLeave" :can-cancel="!!store.sessionId" @cancel="returnToModel">
       <button v-if="source==='new'" class="rounded border border-ds-divider p-3" :disabled="creating||busy" @click="createSession()">Começar</button>
       <div v-if="source==='open'" class="flex flex-wrap gap-3"><select v-model="model" aria-label="Modelo para abrir" class="rounded border border-ds-divider bg-ds-surface p-3"><option :value="null">Selecione um modelo</option><option v-for="m in models" :key="m.codModelo" :value="m.codModelo">{{ m.nome }}</option></select><button class="rounded border border-ds-divider p-3" :disabled="!model||creating||busy" @click="createSession()">Abrir</button></div>
