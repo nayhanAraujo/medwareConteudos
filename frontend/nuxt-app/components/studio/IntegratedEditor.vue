@@ -35,6 +35,31 @@ const voiceActive = ref(false)
 const enableVoice = ref(false)
 const archived = ref(false)
 const models = ref<Array<{codModelo: number; nome: string}>>([])
+const resumeSearch = ref('')
+const resumeLimit = ref(5)
+const expandedGroups = reactive(new Set<string>())
+watch(resumeSearch, () => { resumeLimit.value = 5; expandedGroups.clear() })
+const normalizeName = (name: string) => name.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('pt-BR')
+const resumeGroups = computed(() => {
+  const modelNames = new Map(models.value.map(model => [model.codModelo, model.nome]))
+  const sorted = [...entries.value].filter(entry => !entry.archived)
+    .sort((a,b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.id.localeCompare(b.id))
+  const groups = new Map<string, { key:string; name:string; kind:string; drafts:typeof sorted }>()
+  for (const entry of sorted) {
+    const origin = entry.document.modeloOrigem
+    const key = origin == null ? entry.id : 'modelo-' + origin
+    const name = (origin == null ? undefined : modelNames.get(origin)) ?? entry.document.nome
+    const kind = origin != null ? '' : entry.document.importedJson ? 'Importado' : 'Novo modelo'
+    if (!groups.has(key)) groups.set(key, { key, name, kind, drafts:[] })
+    groups.get(key)!.drafts.push(entry)
+  }
+  const query = normalizeName(resumeSearch.value.trim())
+  return [...groups.values()].flatMap(group => {
+    if (normalizeName(group.name).includes(query)) return [group]
+    const drafts = group.drafts.filter(entry => normalizeName(entry.document.nome).includes(query))
+    return drafts.length ? [{ ...group, drafts }] : []
+  })
+})
 const modelId = ref<number | null>(null)
 const newName = ref('Novo modelo')
 const sectionName = ref('Nova seção')
@@ -254,7 +279,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
 <template>
   <div class="space-y-4" :class="{'guided-editor':guided}">
     <StudioNormalityTarget v-if="normalSpeech" :instruction="normalSpeech" :items="normalTargets" :selected="selectedItem" @choose="chooseNormalTarget" @close="normalSpeech=''" />
-    <StudioNormalityEditor v-if="normalities && normalEdit && normalEdit.draftId===draft?.id" :catalog="catalog" :name="label(normalEdit.item)" :section="normalEdit.section" :unit="byId.get(normalEdit.item.codVariavel || 0)?.unidade || String(normalEdit.item.imported?.properties.medida || '')" :summary="normalitySummary(normalEdit.item, byId.get(normalEdit.item.codVariavel || 0))" :current="normalEdit.item.normality" :variable="byId.get(normalEdit.item.codVariavel || 0)" :imported="!!draft?.document.importedJson" :stale="draft?.revision!==normalEdit.revision" :busy="busy" :error="error" :suggestion="normalEdit.instruction" @close="normalEdit=null" @apply="applyNormality" />
+    <StudioNormalityEditor v-if="normalities && normalEdit && normalEdit.draftId===draft?.id" :catalog="catalog" :name="label(normalEdit.item)" :section="normalEdit.section" :unit="byId.get(normalEdit.item.codVariavel || 0)?.unidade || String(normalEdit.item.imported?.properties.medida || '')" :item="normalEdit.item" :summary="normalitySummary(normalEdit.item, byId.get(normalEdit.item.codVariavel || 0))" :current="normalEdit.item.normality" :variable="byId.get(normalEdit.item.codVariavel || 0)" :imported="!!draft?.document.importedJson" :stale="draft?.revision!==normalEdit.revision" :busy="busy" :error="error" :suggestion="normalEdit.instruction" @close="normalEdit=null" @apply="applyNormality" />
     <StudioDependencyNotice :block="blocked" @close="blocked=null" @locate="locateDependents" />
     <StudioMeasureChoice v-if="draft && choices" :token="choices.token" :candidates="choices.candidates" :sections="draft.document.secoes" :section="choiceSection" :busy="choiceBusy" :error="choiceError" :stale="choiceStale" :retry-code="choiceCode" @section="choiceSection=$event" @choose="resolveChoice" @cancel="cancelChoice" />
     <StudioVoiceStart v-if="guided && (!draft || sourceOpen)" v-model="source" :disabled="voiceActive || busy || !!pending"
@@ -274,13 +299,27 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
       <template #resume>
         <section v-if="entries.length && !archived" class="mt-6 border-t border-ds-divider pt-4">
           <h2 class="mb-2 font-semibold">Continuar de onde parou</h2>
+          <label class="mb-3 block text-sm">Buscar trabalhos
+            <input v-model="resumeSearch" type="search" class="field block w-full" placeholder="Nome do modelo ou rascunho">
+          </label>
+          <p v-if="!resumeGroups.length">Nenhum trabalho encontrado.</p>
           <ul class="space-y-2">
-            <li v-for="entry in entries" :key="entry.id" class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-ds-divider px-3 py-2">
-              <div><span class="block font-medium">{{ entry.document.nome }}</span><time :datetime="entry.updatedAt" class="text-xs text-ds-text-secondary">{{ new Date(entry.updatedAt).toLocaleString('pt-BR') }}</time></div>
-              <StudioDsButton variant="secondary" :disabled="voiceActive || busy || !!pending" :aria-label="`Retomar ${entry.document.nome}`"
-                @click="guarded(async () => { await open(entry.id); if (draft?.id === entry.id) returnToModel() })">Retomar</StudioDsButton>
+            <li v-for="group in resumeGroups.slice(0,resumeLimit)" :key="group.key" class="rounded-lg border border-ds-divider px-3 py-2">
+              <h3 class="font-medium">{{ group.name }} <span v-if="group.kind" class="text-xs text-ds-text-secondary">· {{ group.kind }}</span></h3>
+              <ul>
+                <li v-for="entry in group.drafts.slice(0, expandedGroups.has(group.key) ? undefined : 1)" :key="entry.id" class="flex flex-wrap items-center justify-between gap-2 py-1">
+                  <div><span v-if="entry.document.nome!==group.name" class="block text-sm">{{ entry.document.nome }}</span><time :datetime="entry.updatedAt" class="text-xs text-ds-text-secondary">{{ new Date(entry.updatedAt).toLocaleString('pt-BR') }}</time></div>
+                  <StudioDsButton variant="secondary" :disabled="voiceActive || busy || !!pending" :aria-label="`Retomar ${entry.document.nome}`"
+                    @click="guarded(async () => { await open(entry.id); if (draft?.id === entry.id) returnToModel() })">Retomar</StudioDsButton>
+                </li>
+              </ul>
+              <StudioDsButton v-if="group.drafts.length>1" variant="ghost" :aria-expanded="expandedGroups.has(group.key)"
+                @click="expandedGroups.has(group.key) ? expandedGroups.delete(group.key) : expandedGroups.add(group.key)">
+                {{ expandedGroups.has(group.key) ? 'Recolher rascunhos' : 'Ver outros rascunhos (' + (group.drafts.length-1) + ')' }}
+              </StudioDsButton>
             </li>
           </ul>
+          <StudioDsButton v-if="resumeGroups.length>resumeLimit" variant="secondary" class="mt-3" @click="resumeLimit+=5">Mostrar mais</StudioDsButton>
         </section>
         <details class="mt-4 text-sm">
           <summary>Opções avançadas</summary>
@@ -377,7 +416,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
             </header>
             <div v-for="(item, index) in section.itens" :key="item.id" :data-studio-id="item.id" :data-gesture-select="section.id" :data-gesture-select-item="item.id" :data-gesture-item="item.id" :data-gesture-section="section.id" :data-gesture-next="section.itens[index + 1]?.id" tabindex="-1" :draggable="!busy && !pending && !draft.archived" @dragend="endDrag" class="mb-2 flex flex-wrap items-center gap-2 rounded bg-ds-surface px-3 py-2 text-sm" :class="{'ring-1 ring-blue-500': highlight.includes(item.id) || selectedItem === item.id, 'studio-drop-before': dropTarget === section.id + ':' + index, 'border border-amber-500': !item.codVariavel}" @dragstart.stop="drag = {itemId: item.id}" @dragover.stop.prevent="markDrop(section.id, index)" @dragleave.self="dropTarget = null" @drop.stop.prevent="drop(section, index)" @click.stop="selectedSection = section.id; selectedItem = item.id">
               <i class="bi bi-grip-vertical text-ds-muted" aria-hidden="true" /><span class="flex-1">{{ label(item) }}</span><small class="ml-2"><span v-if="!guided">{{ item.imported?.properties.nome ?? byId.get(item.codVariavel || 0)?.sigla }} </span>{{ item.imported?.properties.medida ?? byId.get(item.codVariavel || 0)?.unidade }}</small>
-              <button v-if="guided && normalities" type="button" draggable="true" @dragstart.stop.prevent class="basis-full text-left text-xs text-ds-primary-accent underline" :disabled="busy || !!pending || draft.archived" @click.stop="openNormality(item,section.nome)">Editar normalidade · {{ normalityOrigin(item,byId.get(item.codVariavel || 0)) }}</button>
+              <div v-if="guided && normalities" class="flex basis-full flex-wrap items-center gap-2">
+                <StudioDsButton variant="secondary" draggable="true" @dragstart.stop.prevent :disabled="busy || !!pending || draft.archived" @click.stop="openNormality(item,section.nome)">Editar normalidade</StudioDsButton>
+                <span class="text-xs text-ds-text-secondary">{{ normalityOrigin(item,byId.get(item.codVariavel || 0)) }}</span>
+              </div>
               <small v-if="item.imported&&!guided" class="ml-2">{{ item.imported.properties.funcao || item.imported.properties.formula ? 'ƒ' : '' }} Configuração do arquivo {{ item.exibirGrafico ? 'Gráfico' : '' }}</small>
               <small v-else-if="!guided" class="ml-2">{{ byId.get(item.codVariavel || 0)?.formula ? 'ƒ' : '' }} {{ item.normalidadeOverride != null ? 'Normalidade personalizada' : byId.get(item.codVariavel || 0)?.normalidade ? 'Normalidade do banco' : '' }} {{ item.exibirGrafico ? 'Gráfico' : '' }}</small>
               <StudioActionMenu :label="`Ações de ${label(item)}`" :disabled="busy || !!pending || draft.archived"><button class="action" @click.stop="editingItem = JSON.parse(JSON.stringify(item))">Detalhes, ajustes e movimento</button>
