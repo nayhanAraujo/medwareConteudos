@@ -4,6 +4,9 @@ namespace MdwConteudos.Api.Modules.RealtimeVoice;
 
 public static class RealtimeTools
 {
+    public static readonly object NormalityReview = Tool("revisar_normalidade",
+        "Para pedidos sobre normalidade, faixa ou referência de uma medida, abra a revisão. Reproduza a instrução do usuário com o nome, os números e a unidade exatamente como falados. Aguarde a confirmação na interface.",
+        new { instrucao = Str() }, "instrucao");
     public static readonly object[] Definitions =
     [
         Tool("consultar_rascunho", "Consulte IDs e estado atual antes de editar. Não invente IDs.", new { }),

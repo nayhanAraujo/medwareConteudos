@@ -18,14 +18,26 @@ namespace MdwConteudos.Api.Modules.StudioDrafts;
 public sealed class StudioTemporaryCommandsController(IVoiceSessionStore store,IFormulasModelosService models,RealtimeVoiceManager realtime,StudioChoices choices) : ControllerBase
 {
     public sealed record ManualEdit(string CommandId,string ExpectedHash,string Operation,string[] ItemIds,
-        string? SectionId = null, string? BeforeItemId = null);
+        string? SectionId = null, string? BeforeItemId = null, StudioNormality? Normality = null, long? ExpectedRevision = null, int? CodVariavel = null);
+    [HttpGet("normalidade/{sourceId}")]
+    public IActionResult Current(Guid id,string sourceId)
+    {
+        var session=store.Get(id);
+        if(session==null || session.OwnerUserId!=User.FindFirstValue(ClaimTypes.NameIdentifier)) return NotFound();
+        lock(session.EditGate)
+        {
+            var item=session.ImportedDocumentJson==null ? null : ImportedVoiceEditor.Document(session).Secoes.SelectMany(s=>s.Itens).FirstOrDefault(i=>i.Imported?.Properties["id"]?.ToString()==sourceId);
+            return Ok(new { revision=session.ImportedRevision, normality=item?.Normality ?? TemporaryNormality.Setting(session,sourceId), codVariavel=item?.CodVariavel ?? TemporaryNormality.Binding(session,sourceId) });
+        }
+    }
+
     [HttpPost,RequestSizeLimit(65536)]
     public async Task<IActionResult> Apply(Guid id,ManualEdit request,CancellationToken ct)
     {
         var owner=User.FindFirstValue(ClaimTypes.NameIdentifier);
         var session=store.Get(id);
         if(session is null||session.OwnerUserId!=owner)return NotFound(new {message="Trabalho não encontrado ou expirado."});
-        if(!Guid.TryParse(request.CommandId,out _)||request.Operation is not ("remove" or "undo" or "redo" or "move")||request.ItemIds is null||request.ItemIds.Length>500||request.ItemIds.Any(i=>string.IsNullOrEmpty(i)||i.Length>120)||request.Operation=="remove"&&request.ItemIds.Length==0)
+        if(!Guid.TryParse(request.CommandId,out _)||request.Operation is not ("remove" or "undo" or "redo" or "move" or "setNormality")||request.ItemIds is null||request.ItemIds.Length>500||request.ItemIds.Any(i=>string.IsNullOrEmpty(i)||i.Length>120)||request.Operation=="remove"&&request.ItemIds.Length==0)
             throw new StudioException(400,"Operação manual inválida.");
         if(request.Operation == "move" && (request.ItemIds.Length != 1 || string.IsNullOrWhiteSpace(request.SectionId)
             || request.SectionId.Length > 120 || request.BeforeItemId?.Length > 120))
@@ -41,7 +53,41 @@ public sealed class StudioTemporaryCommandsController(IVoiceSessionStore store,I
             {
                 if(session.ManualCommandHashes.Count>=4096)throw new StudioException(429,"Limite de operações desta sessão atingido. Baixe o modelo e abra um novo trabalho.");
                 if(request.ExpectedHash!=StudioDraftService.Hash(session.ImportedDocumentJson??session.CamposScriptJson))throw new StudioException(409,"O modelo mudou. Confira a versão atual antes de editar.");
-                if(request.Operation == "move")
+                if (request.Operation == "setNormality")
+                {
+                    if (request.ItemIds.Length != 1 || !HttpContext.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("StudioDrafts:NormalitiesEnabled"))
+                        throw new StudioException(400,"Edição de normalidade indisponível.");
+                    if(request.ExpectedRevision!=session.ImportedRevision) throw new StudioException(409,"O modelo mudou. Abra a normalidade novamente.");
+                    if(request.CodVariavel.HasValue && !catalog.Any(v=>v.CodVariavel==request.CodVariavel)) throw new StudioException(400,"Medida não encontrada no catálogo.");
+                    if(session.ImportedDocumentJson==null)
+                    {
+                        var node=StudioDependencyGuard.VoiceGraph(session.CamposScriptJson,catalog).FirstOrDefault(n=>n.SourceId==request.ItemIds[0] || n.ItemId==request.ItemIds[0]);
+                        TemporaryNormality.Apply(session,request.ItemIds[0],node?.CodVariavel ?? request.CodVariavel,request.Normality,catalog);
+                    }
+                    else
+                    {
+                    var original = session.ImportedDocumentJson;
+                    var document = ImportedVoiceEditor.Document(session);
+                    var item = document.Secoes.SelectMany(s => s.Itens).SingleOrDefault(i => i.Id == request.ItemIds[0] || i.Imported?.Properties["id"]?.ToString() == request.ItemIds[0])
+                        ?? throw new StudioException(400,"Medida não encontrada.");
+                    if (!item.CodVariavel.HasValue && request.CodVariavel.HasValue)
+                        document = StudioDocumentEditor.Apply(document,new(request.CommandId,session.ImportedRevision,"editItem",JsonSerializer.SerializeToElement(new {itemId=item.Id,codVariavel=request.CodVariavel})),catalog);
+                    var payload = JsonSerializer.SerializeToElement(new { itemId = item.Id, normality = request.Normality }, StudioDocumentEditor.Json);
+                    var after = StudioDocumentEditor.Apply(document, new(request.CommandId, session.ImportedRevision,"setNormality",payload),catalog);
+                    var json = StudioJsonImport.Export(after,catalog);
+                    session.ImportedUndo.Add(original);
+                    if (session.ImportedUndo.Count > 50) session.ImportedUndo.RemoveAt(0);
+                    session.ImportedRedo.Clear();
+                    session.ImportedDocumentJson = JsonSerializer.Serialize(after,StudioDocumentEditor.Json);
+                    session.CamposScriptJson = json;
+                    session.ImportedRevision++;
+                    }
+                }
+                else if (request.Operation=="undo" && session.ImportedDocumentJson==null && session.NormalityUndo is { } undo && undo.Revision==session.ImportedRevision)
+                {
+                    session.CamposScriptJson=undo.Json; session.NormalitySettings=undo.Settings; session.NormalityUndo=null; session.ImportedRevision++;
+                }
+                else if(request.Operation == "move")
                 {
                     Move(session, request, catalog);
                 }
@@ -58,8 +104,9 @@ public sealed class StudioTemporaryCommandsController(IVoiceSessionStore store,I
                     foreach(var section in after.Secoes)section.Itens.RemoveAll(i=>request.ItemIds.Contains(i.Id));
                     StudioDependencyGuard.Ensure(before,after,catalog,"deleteItem");
                     after=StudioJsonImport.Synchronize(before,after,catalog);StudioDocumentEditor.Shape(after);
+                    var exported=StudioJsonImport.Export(after,catalog);
                     session.ImportedUndo.Add(session.ImportedDocumentJson);session.ImportedRedo.Clear();session.ImportedRevision++;
-                    session.ImportedDocumentJson=JsonSerializer.Serialize(after,StudioDocumentEditor.Json);session.CamposScriptJson=StudioJsonImport.Export(after);
+                    session.ImportedDocumentJson=JsonSerializer.Serialize(after,StudioDocumentEditor.Json);session.CamposScriptJson=exported;
                 }
                 else
                 {

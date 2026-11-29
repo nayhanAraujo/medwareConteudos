@@ -18,7 +18,7 @@ public sealed class StudioVoiceCapabilitiesController(StudioDraftService drafts,
         try { persistent = await drafts.Available(ct); }
         catch (Exception ex) when (ex is not OperationCanceledException) { logger.LogWarning("Studio drafts unavailable during capability check: {ErrorType}",ex.GetType().Name); }
         var keyExists = !string.IsNullOrWhiteSpace(realtime.Value.ApiKey) || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("XAI_API_KEY"));
-        return Ok(new {guidedVoice = config.GetValue<bool>("StudioVoiceUx:Enabled"), persistentDrafts = persistent,
+        return Ok(new {normalities = config.GetValue<bool>("StudioDrafts:NormalitiesEnabled"), guidedVoice = config.GetValue<bool>("StudioVoiceUx:Enabled"), persistentDrafts = persistent,
             realtimeVoice = realtime.Value.Enabled && keyExists, conventionalVoice = true});
     }
 }

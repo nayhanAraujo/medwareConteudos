@@ -10,7 +10,7 @@ namespace MdwConteudos.Api.Modules.RealtimeVoice;
 
 public sealed class RealtimeVoiceManager(
     IOptions<RealtimeVoiceOptions> options, IVoiceSessionStore store, IServiceScopeFactory scopes,
-    IHubContext<RealtimeVoiceHub> hub, IHostApplicationLifetime lifetime, ILoggerFactory logs)
+    IHubContext<RealtimeVoiceHub> hub, IHostApplicationLifetime lifetime, ILoggerFactory logs, IConfiguration? configuration = null)
 {
     private readonly ConcurrentDictionary<string, RealtimeVoiceSession> _connections = new();
     private readonly ConcurrentDictionary<Guid, string> _drafts = new();
@@ -61,7 +61,7 @@ public sealed class RealtimeVoiceManager(
                 {
                     _connections.TryRemove(new KeyValuePair<string, RealtimeVoiceSession>(connection, ended));
                     _drafts.TryRemove(new KeyValuePair<Guid, string>(request.RascunhoId ?? ended.Id, connection));
-                }, persistentId: request.RascunhoId, interactiveChoices: request.InteractiveChoices);
+                }, persistentId: request.RascunhoId, interactiveChoices: request.InteractiveChoices, normalities: request.InteractiveChoices && configuration?.GetValue<bool>("StudioDrafts:NormalitiesEnabled")==true);
             _connections[connection] = session; _drafts[request.RascunhoId ?? draft.Id] = connection;
         }
         finally { _startGate.Release(); }

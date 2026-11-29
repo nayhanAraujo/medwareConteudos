@@ -1,4 +1,6 @@
 using System.Data;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -360,12 +362,13 @@ public sealed class FormulasModelosService : IFormulasModelosService
             new { id, codUsuario }, ct: ct));
         if (model is null) return null;
 
-        var studioOverrides = new Dictionary<int, string?>();
+        var studioOverrides = new Dictionary<int, JsonElement>();
         if (await connection.ExecuteScalarAsync<int>(Cmd("SELECT COUNT(*) FROM RDB$RELATIONS WHERE RDB$RELATION_NAME='STUDIOMODELOESTADO'", ct: ct)) > 0)
         {
             var customJson = await connection.ExecuteScalarAsync<string?>(Cmd("SELECT AJUSTES FROM STUDIOMODELOESTADO WHERE CODMODELO=@id", new { id }, ct: ct));
-            studioOverrides = System.Text.Json.JsonSerializer.Deserialize<Dictionary<int, string?>>(customJson ?? "{}")!;
+            studioOverrides = StudioNormalities.Read(customJson);
         }
+
 
         var sections = (await connection.QueryAsync<SectionRow>(Cmd(@"
             SELECT CODSECAO AS CodSecao,
@@ -421,7 +424,9 @@ public sealed class FormulasModelosService : IFormulasModelosService
                 section.Largura,
                 section.Altura,
                 variables.Select(v => studioOverrides.TryGetValue(v.CodVariavel, out var custom)
-                    ? v with { Normalidade = custom, NormalidadeDetalhes = null } : v).ToArray()));
+                    ? (StudioNormalities.Choice(custom) is { } choice
+                        ? v with { Normality = choice }
+                        : v with { Normalidade = StudioNormalities.Legacy(custom), NormalidadeDetalhes = null }) : v).ToArray()));
         }
 
         return new ModeloDetalhe(model.CodModelo, model.Nome, result);
@@ -432,7 +437,21 @@ public sealed class FormulasModelosService : IFormulasModelosService
         await using var connection = await _connections.OpenConnectionAsync(ct);
         var rows = await LoadCatalogRowsAsync(connection, null, ct);
 
-        return CatalogOptions(rows);
+        var references = await LoadReferences(connection, null, ct);
+        return CatalogOptions(rows).Select(v => v with { Referencias = references[v.CodVariavel].ToList() }).ToList();
+    }
+
+    private static async Task<ILookup<int,ReferenceRange>> LoadReferences(FbConnection c, IDbTransaction? tx, CancellationToken ct)
+    {
+        var ranges = (await c.QueryAsync<ReferenceRange>(Cmd(@"SELECT N.CODVARIAVEL AS CodVariavel, R.CODREFERENCIA AS Referencia,
+            R.TITULO AS Titulo, R.ANO AS Ano, N.SEXO AS Sexo, N.VALORMIN AS ValorMin, N.VALORMAX AS ValorMax,
+            N.IDADE_MIN AS IdadeMin, N.IDADE_MAX AS IdadeMax, C.NOME AS Classe FROM NORMALIDADE N
+            JOIN REFERENCIA R ON R.CODREFERENCIA=N.CODREFERENCIA LEFT JOIN CLASSIFICACOES C ON C.CODCLASSIFICACAO=N.CODCLASSIFICACAO
+            ORDER BY N.CODVARIAVEL,N.CODREFERENCIA,N.CODNORMALIDADE", transaction:tx, ct:ct))).ToList();
+        ranges.AddRange(await c.QueryAsync<ReferenceRange>(Cmd(@"SELECT N.CODVARIAVEL AS CodVariavel, R.CODREFERENCIA AS Referencia, R.TITULO AS Titulo, R.ANO AS Ano,
+            N.SEXO AS Sexo, N.IDADE_MIN AS IdadeMin, N.IDADE_MAX AS IdadeMax, N.TEXTO AS Nota FROM NORMALIDADECOMENTARIO N
+            JOIN REFERENCIA R ON R.CODREFERENCIA=N.CODREFERENCIA ORDER BY N.CODVARIAVEL,N.CODREFERENCIA,N.SEXO,N.IDADE_MIN",transaction:tx,ct:ct)));
+        return ranges.ToLookup(r=>r.CodVariavel);
     }
 
     private static IReadOnlyList<VariavelOpcao> CatalogOptions(IReadOnlyList<CatalogVariableRow> rows)
@@ -797,8 +816,19 @@ public sealed class FormulasModelosService : IFormulasModelosService
 
         if (await connection.ExecuteScalarAsync<int>(Cmd("SELECT COUNT(*) FROM RDB$RELATIONS WHERE RDB$RELATION_NAME='STUDIOMODELOESTADO'", transaction: transaction, ct: ct)) > 0)
         {
-            var overrides = request.Secoes!.SelectMany(s => s.Variaveis ?? []).Where(v => v.NormalidadeOverride is not null)
-                .ToDictionary(v => v.CodVariavel, v => v.NormalidadeOverride);
+            var existing = StudioNormalities.Read(await connection.ExecuteScalarAsync<string?>(Cmd("SELECT AJUSTES FROM STUDIOMODELOESTADO WHERE CODMODELO=@modeloId", new { modeloId }, transaction, ct)));
+            var overrides = new Dictionary<int, JsonElement>();
+            var references = request.Secoes!.SelectMany(s => s.Variaveis ?? []).Any(v => v.Normality != null) ? await LoadReferences(connection, transaction, ct) : null;
+            foreach (var v in request.Secoes!.SelectMany(s => s.Variaveis ?? []))
+            {
+                if (v.Normality is { } setting)
+                {
+                    StudioNormalities.Resolve(setting, references?[v.CodVariavel].ToList());
+                    overrides[v.CodVariavel] = JsonSerializer.SerializeToElement(setting, StudioDocumentEditor.Json);
+                }
+                else if (v.NormalidadeOverride != null) overrides[v.CodVariavel] = JsonSerializer.SerializeToElement(v.NormalidadeOverride);
+                else if (!v.ReplaceNormality && existing.TryGetValue(v.CodVariavel, out var saved) && saved.ValueKind == JsonValueKind.Object) overrides[v.CodVariavel] = saved;
+            }
             await connection.ExecuteAsync(Cmd("UPDATE STUDIOMODELOESTADO SET AJUSTES=@json WHERE CODMODELO=@modeloId", new { json = new FirebirdTextBlob(System.Text.Json.JsonSerializer.Serialize(overrides)), modeloId }, transaction, ct));
         }
     }
@@ -809,11 +839,11 @@ public sealed class FormulasModelosService : IFormulasModelosService
         await using var c = await _connections.OpenConnectionAsync(ct);
         var rows = await LoadCatalogRowsAsync(c, null, ct);
         ValidateCompositionDependencies(sections, rows);
-        var model = BuildDraftModel(0, request.Nome, sections, rows);
+        var model = BuildDraftModel(0, request.Nome, sections, rows, await LoadReferences(c, null, ct));
         return format switch
         {
             "txt" => new("laudo.txt", GenerateText(model), "text/plain;charset=utf-8"),
-            "json" => new("laudo.json", ModoTextoToJsonStudioConverter.Convert(GenerateText(model)), "application/json;charset=utf-8"),
+            "json" => new("laudo.json", GenerateStudioJson(model), "application/json;charset=utf-8"),
             "html" => new("laudo.html", GenerateHtml(model), "text/html;charset=utf-8"),
             _ => throw new InvalidOperationException("Formato inválido.")
         };
@@ -832,14 +862,22 @@ public sealed class FormulasModelosService : IFormulasModelosService
         await EnsureModelOwnership(connection, transaction, modeloId, codUsuario, ct);
         var catalog = await LoadCatalogRowsAsync(connection, transaction, ct);
         ValidateCompositionDependencies(sections, catalog);
+        var references = await LoadReferences(connection, transaction, ct);
         transaction.Commit();
-        return GenerateText(BuildDraftModel(modeloId, name, sections, catalog));
+        return GenerateText(BuildDraftModel(modeloId, name, sections, catalog, references));
     }
 
     public async Task<GeneratedModel> GenerateModeloAsync(int modeloId, int codUsuario, string formato, CancellationToken ct)
     {
         var model = await GetModeloAsync(modeloId, codUsuario, ct)
             ?? throw new InvalidOperationException("Modelo não encontrado ou sem permissão de acesso.");
+        if (model.Secoes.SelectMany(s => s.Variaveis).Any(v => v.Normality != null))
+        {
+            await using var connection = await _connections.OpenConnectionAsync(ct);
+            var references = await LoadReferences(connection, null, ct);
+            model = model with { Secoes = model.Secoes.Select(s => s with { Variaveis = s.Variaveis.Select(v => v.Normality == null ? v :
+                v with { Normality = StudioNormalities.Resolve(v.Normality, references[v.CodVariavel].ToList()) }).ToArray() }).ToArray() };
+        }
         var safeName = Regex.Replace(model.Nome, @"[^\p{L}\p{N}_-]+", "_").Trim('_');
         if (string.Equals(formato, "texto", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(formato, "txt", StringComparison.OrdinalIgnoreCase))
@@ -1144,7 +1182,7 @@ public sealed class FormulasModelosService : IFormulasModelosService
         int modelId,
         string name,
         IReadOnlyList<NormalizedCompositionSection> sections,
-        IReadOnlyList<CatalogVariableRow> catalog)
+        IReadOnlyList<CatalogVariableRow> catalog, ILookup<int,ReferenceRange> references)
     {
         var byId = catalog.ToDictionary(x => x.CodVariavel);
         var sectionDtos = sections.OrderBy(x => x.Coluna).ThenBy(x => x.Ordem).Select((section, index) =>
@@ -1160,7 +1198,7 @@ public sealed class FormulasModelosService : IFormulasModelosService
                     var detalhes = hasOverride ? null : variable.NormalidadeDetalhes;
                     return new SecaoVariavelDto(variable.CodVariavel, variable.Nome, variable.Sigla,
                         item.ExibirGrafico, itemIndex + 1, variable.Unidade, normalidade,
-                        variable.Formula, detalhes);
+                        variable.Formula, detalhes) { Normality = item.Normality is null ? null : StudioNormalities.Resolve(item.Normality, references[item.CodVariavel].ToList()) };
                 }).ToArray())).ToArray();
         return new ModeloDetalhe(modelId, name, sectionDtos);
     }
@@ -1171,14 +1209,33 @@ public sealed class FormulasModelosService : IFormulasModelosService
         if (!string.Equals(token, "CAMPO", StringComparison.OrdinalIgnoreCase)) map.TryAdd(token, id);
     }
 
-    private static string GenerateText(ModeloDetalhe model)
+    private static string GenerateStudioJson(ModeloDetalhe model)
     {
-        static List<string> SectionLines(SecaoDto section, IReadOnlyList<string> knownTokens)
+        var root = JsonNode.Parse(ModoTextoToJsonStudioConverter.Convert(GenerateText(model, true)))!.AsObject();
+        var fields = root["camposScript"]!.AsArray().OfType<JsonObject>().Where(f => f["tipo"]?.ToString() == "numero").ToList();
+        foreach (var v in model.Secoes.SelectMany(s => s.Variaveis).Where(v => v.Normality != null))
+        {
+            var matches = fields.Where(f => f["nome"]?.ToString() == NormalizeVariableToken(v.Sigla)).ToArray();
+            if (matches.Length != 1) throw new StudioException(400, $"Não foi possível identificar {v.Nome} no JSON.");
+            StudioNormalities.WriteJson(matches[0], v.Normality!);
+        }
+        return root.ToJsonString();
+    }
+
+    private static string GenerateText(ModeloDetalhe model, bool forJson = false)
+    {
+        List<string> SectionLines(SecaoDto section, IReadOnlyList<string> knownTokens)
         {
             var lines = new List<string> { $"[{section.Nome.ToUpperInvariant()}]" };
             foreach (var variable in section.Variaveis.OrderBy(x => x.Ordem))
             {
                 var normality = BuildNormalitySuffix(variable.NormalidadeDetalhes, variable.Normalidade);
+                if (variable.Normality is { } resolved)
+                {
+                    if (!forJson && (resolved.Formato != "faixas" || resolved.Comentario != null || resolved.Faixas!.Any(r => r.Min == null || r.Max == null)))
+                        throw new StudioException(400, $"O TXT não preserva todos os dados da normalidade de {variable.Nome}. Escolha JSON ou HTML.");
+                    normality = forJson ? "" : " " + string.Join(" ", resolved.Faixas!.Select(r => FormattableString.Invariant($"({r.Sexo}: {r.Min} a {r.Max})")));
+                }
                 var code = ModoTextoCodigoFormatter.ToCodigoSuffix(variable.Formula, knownTokens);
                 lines.Add($"{variable.Nome} ({NormalizeVariableToken(variable.Sigla)}): 0.0  {variable.Unidade ?? "sem unidade"}{normality}{code}");
             }
@@ -1250,6 +1307,7 @@ public sealed class FormulasModelosService : IFormulasModelosService
             {
                 var inputId = $"VR_{Id(variable.Sigla)}";
                 sections.Append($"<div class=\"input-group\"><label for=\"{inputId}\">{E(variable.Nome)}</label><input class=\"campoMedida\" type=\"number\" step=\"any\" id=\"{inputId}\" autocomplete=\"off\"></div>");
+                if (variable.Normality is { } normality) sections.Append($"<small>{E(StudioNormalities.Describe(normality))}</small>");
                 if (variable.ExibirGrafico)
                     sections.Append($"<div class=\"bar-container\" id=\"{inputId}_bar\"><i class=\"low\"></i><i class=\"moderate\"></i><i class=\"elevated\"></i><i class=\"high\"></i><b class=\"pointer\" id=\"{inputId}_pointer\"></b></div>");
             }

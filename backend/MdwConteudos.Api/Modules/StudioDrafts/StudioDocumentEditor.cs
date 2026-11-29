@@ -65,6 +65,21 @@ public static class StudioDocumentEditor
             case "deleteItem":
                 itemId = Text("itemId"); source = doc.Secoes.FirstOrDefault(s => s.Itens.Any(i => i.Id == itemId)) ?? throw new StudioException(400, "Campo não encontrado.");
                 source.Itens.RemoveAll(i => i.Id == itemId); break;
+            case "setNormality":
+                var selectedId = Text("itemId");
+                var owner = doc.Secoes.FirstOrDefault(s => s.Itens.Any(i => i.Id == selectedId)) ?? throw new StudioException(400, "Medida não encontrada.");
+                var selected = owner.Itens.First(i => i.Id == selectedId);
+                if (p.TryGetProperty("codVariavel",out var binding) && binding.ValueKind!=JsonValueKind.Null)
+                {
+                    var bindCode=binding.GetInt32();
+                    if (selected.CodVariavel.HasValue && selected.CodVariavel!=bindCode || !catalog.Any(v=>v.CodVariavel==bindCode))
+                        throw new StudioException(400,"Vínculo inválido para a medida.");
+                    selected=selected with {CodVariavel=bindCode};
+                }
+                var setting = p.GetProperty("normality").Deserialize<StudioNormality>(Json);
+                if (setting != null) StudioNormalities.Resolve(setting, catalog.FirstOrDefault(v => v.CodVariavel == selected.CodVariavel)?.Referencias);
+                owner.Itens[owner.Itens.FindIndex(i=>i.Id==selectedId)] = selected with { Normality = setting, NormalidadeOverride = null };
+                break;
             case "editItem":
                 itemId = Text("itemId"); source = doc.Secoes.FirstOrDefault(s => s.Itens.Any(i => i.Id == itemId)) ?? throw new StudioException(400, "Campo não encontrado.");
                 item = source.Itens.First(i => i.Id == itemId);
@@ -102,9 +117,16 @@ public static class StudioDocumentEditor
 
     public static IReadOnlyList<DraftProblem> Validate(StudioDocument document, IReadOnlyList<VariavelOpcao> catalog)
     {
+        var errors = new List<DraftProblem>();
+        var map = catalog.ToDictionary(v => v.CodVariavel);
+        foreach (var item in document.Secoes.SelectMany(s => s.Itens).Where(i => i.Normality != null))
+        {
+            try { StudioNormalities.Resolve(item.Normality!, map.GetValueOrDefault(item.CodVariavel ?? 0)?.Referencias); }
+            catch (StudioException ex) { errors.Add(new("normality", ex.Message, item.Id)); }
+        }
         if (document.ImportedJson is not null) return StudioJsonImport.Problems(document)
-            .Concat(document.Secoes.SelectMany(s => s.Itens).Where(i => !i.CodVariavel.HasValue).Select(i => new DraftProblem("import_unlinked", "Campo preservado sem associação ao catálogo.", i.Id))).ToArray();
-        var errors = new List<DraftProblem>(); var used = new HashSet<int>(); var map = catalog.ToDictionary(v => v.CodVariavel);
+            .Concat(errors).Concat(document.Secoes.SelectMany(s => s.Itens).Where(i => !i.CodVariavel.HasValue).Select(i => new DraftProblem("import_unlinked", "Campo preservado sem associação ao catálogo.", i.Id))).ToArray();
+        var used = new HashSet<int>();
         if (document.Secoes.Count == 0) errors.Add(new("empty", "Inclua uma seção."));
         if (document.Secoes.GroupBy(s => s.Nome.Trim(), StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1)) errors.Add(new("section_name", "Existem seções com nomes repetidos."));
         foreach (var item in document.Secoes.SelectMany(s => s.Itens))
@@ -124,7 +146,7 @@ public static class StudioDocumentEditor
 
     public static SalvarComposicaoRequest Composition(StudioDocument d, bool copy = false) => d.ImportedJson is not null ? throw new StudioException(400, "Modelos importados podem ser salvos como rascunho e exportados em JSON. A publicação perderia componentes.") : new(d.Nome,
         d.Secoes.Select((s, n) => new ComposicaoSecaoRequest(copy ? null : s.CodSecao, s.Nome, s.Coluna,
-            d.Secoes.Take(n + 1).Count(x => x.Coluna == s.Coluna), s.Itens.Select((i, index) => new ComposicaoVariavelRequest(i.CodVariavel!.Value, i.ExibirGrafico, index + 1, i.NormalidadeOverride)).ToArray())).ToArray());
+            d.Secoes.Take(n + 1).Count(x => x.Coluna == s.Coluna), s.Itens.Select((i, index) => new ComposicaoVariavelRequest(i.CodVariavel!.Value, i.ExibirGrafico, index + 1, i.NormalidadeOverride, i.Normality, true)).ToArray())).ToArray());
 
     // Reverse only entities touched by an operation; edits to other fields survive.
     public static StudioDocument Reverse(StudioDocument current, StudioDocument before, StudioDocument after)

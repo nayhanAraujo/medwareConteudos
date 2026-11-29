@@ -60,10 +60,10 @@ public sealed class StudioDraftService(IFirebirdConnectionFactory db, FormulasMo
             var model = await models.GetModeloAsync(modelId, owner, ct) ?? throw new StudioException(404, "Modelo não encontrado.");
             var version = await c.ExecuteScalarAsync<long>(Q("SELECT VERSAO FROM STUDIOMODELOESTADO WHERE CODMODELO=@modelId", new { modelId }, null, ct));
             var overrides = await c.ExecuteScalarAsync<string?>(Q("SELECT AJUSTES FROM STUDIOMODELOESTADO WHERE CODMODELO=@modelId", new { modelId }, null, ct));
-            var custom = JsonSerializer.Deserialize<Dictionary<int, string?>>(overrides ?? "{}", Json)!;
+            var custom = StudioNormalities.Read(overrides);
             doc = new(model.Nome, model.Secoes.OrderBy(s => s.X).ThenBy(s => s.Y).Select(s => new StudioSection(StudioDocumentEditor.Token(), s.Nome,
                 s.X >= 6 ? 2 : 1, s.Variaveis.OrderBy(v => v.Ordem).Select(v => new StudioItem(StudioDocumentEditor.Token(), v.CodVariavel,
-                    ExibirGrafico: v.ExibirGrafico, NormalidadeOverride: custom.GetValueOrDefault(v.CodVariavel))).ToList(), s.CodSecao)).ToList(), modelId, version);
+                    ExibirGrafico: v.ExibirGrafico, NormalidadeOverride: StudioNormalities.Legacy(custom.GetValueOrDefault(v.CodVariavel)), Normality: StudioNormalities.Choice(custom.GetValueOrDefault(v.CodVariavel)))).ToList(), s.CodSecao)).ToList(), modelId, version);
         }
         if (request.VoiceSessionId is { } sessionId)
         {
@@ -124,6 +124,7 @@ public sealed class StudioDraftService(IFirebirdConnectionFactory db, FormulasMo
             if (previous.Sha.Trim() != sha) throw new StudioException(409, "Identificador já utilizado para outro comando.");
             tx.Commit(); return row.View() with { Revision = previous.Number, Document = JsonSerializer.Deserialize<StudioDocument>(previous.Document, Json)! };
         }
+        if (command.Type == "setNormality" && !options.Value.NormalitiesEnabled) throw new StudioException(403,"Edição de normalidades desabilitada.");
         if (row.Revision != command.ExpectedRevision) throw new StudioException(409, "Rascunho alterado em outra sessão. Recarregue antes de editar.");
         if (row.Archived == 1 && command.Type is not "unarchive") throw new StudioException(409, "Rascunho arquivado.");
         var doc = row.View().Document;
@@ -175,7 +176,7 @@ public sealed class StudioDraftService(IFirebirdConnectionFactory db, FormulasMo
     private static Task Record(FbConnection c, FbTransaction tx, string id, long number, DraftCommand command, string sha, StudioDocument doc, string description, object details, CancellationToken ct)
         => c.ExecuteAsync(Q("INSERT INTO STUDIOREVISAO(CODRASCUNHO,NUMERO,CODCOMANDO,SHA256,TIPO,ORIGEM,GRUPOOPERACAO,DESCRICAO,DOCUMENTO,DETALHES,DTHRCRIACAO) VALUES(@id,@number,@commandId,@sha,@type,@source,@grp,@description,@document,@details,@now)",
             new { id, number, commandId = command.CommandId, sha, type = command.Type, source = command.Source, grp = command.Group ?? command.CommandId, description, document = new FirebirdTextBlob(JsonSerializer.Serialize(doc, Json)), details = new FirebirdTextBlob(JsonSerializer.Serialize(details, Json)), now = DateTime.UtcNow }, tx, ct));
-    private static string Description(string type) => type switch { "createSection" => "Seção criada", "editSection" => "Seção reorganizada", "addMeasures" => "Medidas e dependências incluídas", "moveItem" => "Medida movida", "editItem" => "Medida atualizada", "undo" => "Operação desfeita", "redo" => "Operação refeita", "importSections" => "Importação revisada aplicada", "restore" => "Versão restaurada", _ => "Rascunho atualizado" };
+    private static string Description(string type) => type switch { "createSection" => "Seção criada", "editSection" => "Seção reorganizada", "addMeasures" => "Medidas e dependências incluídas", "moveItem" => "Medida movida", "editItem" => "Medida atualizada", "setNormality" => "Normalidade atualizada", "undo" => "Operação desfeita", "redo" => "Operação refeita", "importSections" => "Importação revisada aplicada", "restore" => "Versão restaurada", _ => "Rascunho atualizado" };
 
     public async Task Delete(string id, int owner, long revision, CancellationToken ct)
     {
@@ -202,7 +203,8 @@ public sealed class StudioDraftService(IFirebirdConnectionFactory db, FormulasMo
         if (draft.Document.ImportedJson is not null)
         {
             if (format != "json") throw new StudioException(400, "Este modelo importado só pode ser exportado como JSON completo.");
-            return (new GeneratedModel("modelo-importado.json", StudioJsonImport.Export(draft.Document), "application/json; charset=utf-8"), revision, Hash(draft.Document));
+            var current = await models.ListVariaveisAsync(ct);
+            return (new GeneratedModel("modelo-importado.json", StudioJsonImport.Export(draft.Document, current), "application/json; charset=utf-8"), revision, Hash(current));
         }
         var catalog = await models.ListVariaveisAsync(ct); var errors = StudioDocumentEditor.Validate(draft.Document, catalog);
         if (errors.Count > 0) throw new StudioException(400, string.Join(" ", errors.Select(e => e.Message)));

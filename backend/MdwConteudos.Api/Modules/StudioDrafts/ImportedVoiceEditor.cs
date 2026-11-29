@@ -38,7 +38,7 @@ public static class ImportedVoiceEditor
                 undo.Add(original); redo.Clear();
             }
             StudioDependencyGuard.Ensure(Document(session), doc, catalog, "restore");
-            var output = StudioJsonImport.Export(doc);
+            var output = StudioJsonImport.Export(doc, catalog);
             session.ImportedDocumentJson = JsonSerializer.Serialize(doc, StudioDocumentEditor.Json);
             session.CamposScriptJson = output; session.ImportedUndo = undo; session.ImportedRedo = redo;
             // Bound session-only history; persistent drafts retain their complete history.

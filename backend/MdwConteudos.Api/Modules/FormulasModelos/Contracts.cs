@@ -1,3 +1,5 @@
+using MdwConteudos.Api.Modules.StudioDrafts;
+
 namespace MdwConteudos.Api.Modules.FormulasModelos;
 
 public sealed record EquacaoRequest(
@@ -46,7 +48,7 @@ public sealed record ComposicaoVariavelRequest(
     /// Normalidade só deste modelo/preview. Não grava em NORMALIDADE.
     /// Quando informada, substitui as faixas do catálogo na geração do TXT.
     /// </summary>
-    string? NormalidadeOverride = null);
+    string? NormalidadeOverride = null, StudioNormality? Normality = null, bool ReplaceNormality = false);
 
 public sealed record ComposicaoSecaoRequest(
     int? CodSecao,
@@ -84,7 +86,7 @@ public sealed record VariavelOpcao(
     string? Classificacoes = null,
     IReadOnlyList<int>? Dependencias = null,
     IReadOnlyList<string>? DependenciasNaoEncontradas = null,
-    string? Codigo = null);
+    string? Codigo = null) { public IReadOnlyList<ReferenceRange>? Referencias { get; init; } }
 
 public sealed record EquacaoDto(
     int CodLinguagem,
@@ -118,7 +120,7 @@ public sealed record SecaoVariavelDto(
     string? Unidade = null,
     string? Normalidade = null,
     string? Formula = null,
-    string? NormalidadeDetalhes = null);
+    string? NormalidadeDetalhes = null) { public StudioNormality? Normality { get; init; } }
 
 public sealed record SecaoDto(
     int CodSecao,

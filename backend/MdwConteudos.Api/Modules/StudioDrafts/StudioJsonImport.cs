@@ -86,11 +86,17 @@ public static class StudioJsonImport
     }
     public static IEnumerable<StudioImportedElement> Elements(StudioDocument doc) => doc.Secoes.Select(s => s.Imported).Concat(doc.Secoes.SelectMany(s => s.Itens).Select(i => i.Imported))
         .Where(e => e is not null).Select(e => e!).Concat(doc.ImportedJson?.Components ?? []);
-    public static string Export(StudioDocument doc)
+    public static string Export(StudioDocument doc, IReadOnlyList<VariavelOpcao>? catalog = null)
     {
         if (doc.ImportedJson is null) throw new StudioException(400, "Documento não importado.");
         var root = Clone(doc.ImportedJson.Root);
-        root["camposScript"] = new JsonArray(Elements(doc).OrderBy(e => e.Position).Select(e => (JsonNode)Clone(e.Properties)).ToArray());
+        var fields = Elements(doc).ToDictionary(e => e.Position, e => Clone(e.Properties));
+        foreach (var item in doc.Secoes.SelectMany(s => s.Itens).Where(i => i.Normality != null && i.Imported != null))
+        {
+            var value = StudioNormalities.Resolve(item.Normality!, catalog?.FirstOrDefault(v => v.CodVariavel == item.CodVariavel)?.Referencias);
+            StudioNormalities.WriteJson(fields[item.Imported!.Position], value);
+        }
+        root["camposScript"] = new JsonArray(fields.OrderBy(e => e.Key).Select(e => (JsonNode)e.Value).ToArray());
         return root.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
     public static IReadOnlyList<DraftProblem> Problems(StudioDocument doc)

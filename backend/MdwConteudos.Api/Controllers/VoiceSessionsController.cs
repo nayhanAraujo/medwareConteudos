@@ -282,8 +282,13 @@ public class VoiceSessionsController : ControllerBase
                 if (IsEmptyModel(session.CamposScriptJson))
                     return BadRequest(new { message = "Gere um modelo com campos antes de exportar o JSON Studio." });
 
-                var output = session.ImportedDocumentJson is not null
-                    ? MdwConteudos.Api.Modules.StudioDrafts.StudioJsonImport.Export(MdwConteudos.Api.Modules.StudioDrafts.ImportedVoiceEditor.Document(session)) : session.CamposScriptJson;
+                var imported = session.ImportedDocumentJson is null ? null : ImportedVoiceEditor.Document(session);
+                var needCatalog = imported?.Secoes.SelectMany(s=>s.Itens).Any(i=>i.Normality?.Origem=="referencia")==true || session.NormalitySettings.Count>0;
+                IReadOnlyList<VariavelOpcao> current = needCatalog ? await HttpContext.RequestServices.GetRequiredService<IFormulasModelosService>().ListVariaveisAsync(cancellationToken) : [];
+                string output;
+                lock(session.EditGate)
+                    output = imported!=null ? StudioJsonImport.Export(imported,current)
+                        : session.NormalitySettings.Count>0 ? TemporaryNormality.Export(session,current) : session.CamposScriptJson;
                 using var model = System.Text.Json.JsonDocument.Parse(output);
                 return Ok(new ConversionResponseDto
                 {
@@ -296,6 +301,7 @@ public class VoiceSessionsController : ControllerBase
                 });
             }
 
+            if (session.NormalitySettings.Count > 0) return BadRequest(new { message="Escolha JSON Studio para preservar as normalidades personalizadas desta sessão." });
             var exported = await _voiceService.ExportAsync(session, format, cancellationToken);
             var validation = format == ConversionOutputFormat.ModoTexto
                 ? _modoTextoValidator.Validate(exported.Content)
@@ -325,6 +331,10 @@ public class VoiceSessionsController : ControllerBase
             }
 
             return Ok(response);
+        }
+        catch (StudioException ex)
+        {
+            return StatusCode(ex.Status, new { message = ex.Message });
         }
         catch (Exception ex)
         {

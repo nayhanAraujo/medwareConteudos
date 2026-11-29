@@ -1,12 +1,35 @@
 <script setup lang="ts">
-import type { StudioDraft, StudioSection, StudioItem, StudioVariable } from '~/types/studioDraft'
+import type { StudioNormality, StudioDraft, StudioSection, StudioItem, StudioVariable } from '~/types/studioDraft'
 import { describeVoiceChange, type VoiceChangeSection } from '~/utils/voiceChange'
+import {normalitySummary,normalityOrigin} from '~/utils/studioNormality'
 import type {RemovalBlock} from '~/utils/studioDependencies'
 import { resolveMeasureMove, type MeasureMove } from '~/utils/studioGesture'
-const props=defineProps<{guided?:boolean;realtimeAvailable?:boolean;gesturesEnabled?:boolean}>()
+const props=defineProps<{normalities?:boolean;guided?:boolean;realtimeAvailable?:boolean;gesturesEnabled?:boolean}>()
 const { api, draft, entries, history, catalog, problems, busy, error, blocked, sync, pending, selectedSection, selectedItem, preview, outdated, accept, refreshDetails, list, open, create, send, reconcile, discardPending, generate } = useStudioDraft()
 const { confirm, toast, chooseConversionFormat } = useStudioSwal()
 const { downloadText, downloadJson, downloadHtml } = useHtmlPreview()
+const normalEdit = ref<{item:StudioItem; section:string; revision:number; draftId:string; instruction?:string}|null>(null)
+const normalSpeech=ref('')
+const normalTargets=computed(()=>draft.value?.document.secoes.flatMap(s=>s.itens.map(i=>({id:i.id,name:label(i),section:s.nome}))) ?? [])
+function requestNormality(text:string){ if(props.normalities && !normalEdit.value && !normalSpeech.value) normalSpeech.value=text }
+function chooseNormalTarget(id:string){
+  const section=draft.value?.document.secoes.find(s=>s.itens.some(i=>i.id===id))
+  const item=section?.itens.find(i=>i.id===id)
+  if(section && item) openNormality(item,section.nome,normalSpeech.value)
+  normalSpeech.value=''
+}
+function openNormality(item:StudioItem,section:string,instruction?:string) {
+  if (draft.value && !normalEdit.value) normalEdit.value={item,section,revision:draft.value.revision,draftId:draft.value.id,instruction}
+}
+async function applyNormality(normality:StudioNormality|null,codVariavel?:number) {
+  const edit=normalEdit.value
+  if (!edit || draft.value?.id!==edit.draftId || draft.value.revision!==edit.revision) return
+  await send('setNormality',{itemId:edit.item.id,normality,codVariavel})
+  if (!error.value && !pending.value && draft.value.revision>edit.revision) {
+    normalEdit.value=null
+    feedback.show([edit.item.id], 'Normalidade atualizada em '+label(edit.item)+'.')
+  }
+}
 const voiceSession = useVoiceSessionStore()
 const voiceActive = ref(false)
 const enableVoice = ref(false)
@@ -218,6 +241,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
 
 <template>
   <div class="space-y-4" :class="{'guided-editor':guided}">
+    <StudioNormalityTarget v-if="normalSpeech" :instruction="normalSpeech" :items="normalTargets" :selected="selectedItem" @choose="chooseNormalTarget" @close="normalSpeech=''" />
+    <StudioNormalityEditor v-if="normalities && normalEdit && normalEdit.draftId===draft?.id" :catalog="catalog" :name="label(normalEdit.item)" :section="normalEdit.section" :unit="byId.get(normalEdit.item.codVariavel || 0)?.unidade || String(normalEdit.item.imported?.properties.medida || '')" :summary="normalitySummary(normalEdit.item, byId.get(normalEdit.item.codVariavel || 0))" :current="normalEdit.item.normality" :variable="byId.get(normalEdit.item.codVariavel || 0)" :imported="!!draft?.document.importedJson" :stale="draft?.revision!==normalEdit.revision" :busy="busy" :error="error" :suggestion="normalEdit.instruction" @close="normalEdit=null" @apply="applyNormality" />
     <StudioDependencyNotice :block="blocked" @close="blocked=null" @locate="locateDependents" />
     <StudioMeasureChoice v-if="draft && choices" :token="choices.token" :candidates="choices.candidates" :sections="draft.document.secoes" :section="choiceSection" :busy="choiceBusy" :error="choiceError" :stale="choiceStale" :retry-code="choiceCode" @section="choiceSection=$event" @choose="resolveChoice" @cancel="cancelChoice" />
     <StudioVoiceStart v-if="guided && (!draft || sourceOpen)" v-model="source" :disabled="voiceActive || busy || !!pending"
@@ -311,8 +336,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
       </StudioDsCard>
       <aside v-if="guided" class="voice-workspace-assistant space-y-4 rounded-xl border border-ds-divider bg-ds-surface-elevated p-3" aria-label="Assistente de voz">
         <StudioGestureControls v-if="gesturesEnabled && !sourceOpen" :key="draft.id" :model="gestureModel" :revision="draft.revision" :suspended="gesturesSuspended" @move="moveMeasure" />
-        <StudioRealtimeVoicePanel v-if="voiceMode==='continuous'" ref="voicePanel" :key="draft.id" friendly :draft-id="draft.id" :context="context" :catalog="catalog" :section-name="sectionLabel" :awaiting-choice="!!choices" @active="value => { voiceActive = value; if (value) editing() }" @updated="accept($event)" @choice="receiveChoice" @blocked="blocked=$event" @fallback="switchVoice('steps')" />
-        <StudioDraftVoiceSteps v-else ref="stepPanel" :key="draft.id" :draft="draft" :disabled="busy || !!pending || !!choices || draft.archived" @choice="receiveChoice" @editing="editing" @updated="accept($event)" @blocked="blocked=$event" @active="voiceActive=$event" />
+        <StudioRealtimeVoicePanel v-if="voiceMode==='continuous'" @normality="requestNormality" ref="voicePanel" :key="draft.id" friendly :draft-id="draft.id" :context="context" :catalog="catalog" :section-name="sectionLabel" :awaiting-choice="!!choices" @active="value => { voiceActive = value; if (value) editing() }" @updated="accept($event)" @choice="receiveChoice" @blocked="blocked=$event" @fallback="switchVoice('steps')" />
+        <StudioDraftVoiceSteps v-else :normalities="normalities" @normality="requestNormality" ref="stepPanel" :key="draft.id" :draft="draft" :disabled="busy || !!pending || !!choices || draft.archived" @choice="receiveChoice" @editing="editing" @updated="accept($event)" @blocked="blocked=$event" @active="voiceActive=$event" />
         <div class="rounded-xl border border-ds-divider p-4 text-sm"><p>Seção selecionada: <strong>{{ sectionLabel||'selecione uma seção no modelo' }}</strong></p><div class="mt-2 flex flex-wrap gap-2"><button class="action" :disabled="busy||!!pending||!!choices" @click="send('undo',{})">Desfazer</button><button class="action" :disabled="busy||!!pending||!!choices" @click="send('redo',{})">Refazer</button></div><p v-if="lastBlocked" role="status" class="mt-2 text-amber-500">{{ lastBlocked }}</p></div>
         <details class="rounded-xl border border-ds-divider p-4 text-sm"><summary>Opções avançadas</summary><p v-if="realtimeAvailable" class="mt-2">Na conversação contínua, as alterações são aplicadas durante a fala. Sugestões ainda exigem sua confirmação.</p><div class="mt-3 space-y-2"><button v-if="realtimeAvailable!==false" class="action" :aria-pressed="voiceMode==='continuous'" @click="switchVoice('continuous')">Conversação contínua</button><button class="action" :aria-pressed="voiceMode==='steps'" @click="switchVoice('steps')">Gravação por etapas</button><label class="block">Nome do modelo<input :value="draft.document.nome" class="field w-full" :disabled="busy||!!pending" @change="send('rename',{name:($event.target as HTMLInputElement).value})"></label><button v-if="!draft.document.importedJson&&draft.document.modeloOrigem" class="action" :disabled="busy||!!pending||problems.length>0" @click="guarded(()=>prepare(true))">Salvar como cópia</button><button class="action" :disabled="voiceActive||busy||!!pending" @click="send(draft!.archived?'unarchive':'archive',{}).then(()=>list(archived))">{{ draft.archived?'Desarquivar':'Arquivar' }}</button><button class="action" :disabled="voiceActive||busy||!!pending" @click="guarded(deleteDraft)">Excluir trabalho e histórico</button></div><slot name="advanced" :disabled="voiceActive || busy || !!pending || !!choices" /></details>
         <section v-if="recent.length && voiceMode !== 'continuous'" class="rounded-xl border border-ds-divider p-3 text-sm" aria-label="Últimas alterações">
@@ -340,6 +365,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
             </header>
             <div v-for="(item, index) in section.itens" :key="item.id" :data-studio-id="item.id" :data-gesture-item="item.id" :data-gesture-section="section.id" :data-gesture-next="section.itens[index + 1]?.id" tabindex="-1" :draggable="!busy && !pending && !draft.archived" @dragend="endDrag" class="mb-2 flex flex-wrap items-center gap-2 rounded bg-ds-surface px-3 py-2 text-sm" :class="{'ring-1 ring-blue-500': highlight.includes(item.id), 'studio-drop-before': dropTarget === section.id + ':' + index, 'border border-amber-500': !item.codVariavel}" @dragstart.stop="drag = {itemId: item.id}" @dragover.stop.prevent="markDrop(section.id, index)" @dragleave.self="dropTarget = null" @drop.stop.prevent="drop(section, index)" @click.stop="selectedSection = section.id; selectedItem = item.id">
               <i class="bi bi-grip-vertical text-ds-muted" aria-hidden="true" /><span class="flex-1">{{ label(item) }}</span><small class="ml-2"><span v-if="!guided">{{ item.imported?.properties.nome ?? byId.get(item.codVariavel || 0)?.sigla }} </span>{{ item.imported?.properties.medida ?? byId.get(item.codVariavel || 0)?.unidade }}</small>
+              <button v-if="guided && normalities" type="button" draggable="true" @dragstart.stop.prevent class="basis-full text-left text-xs text-ds-primary-accent underline" :disabled="busy || !!pending || draft.archived" @click.stop="openNormality(item,section.nome)">Editar normalidade · {{ normalityOrigin(item,byId.get(item.codVariavel || 0)) }}</button>
               <small v-if="item.imported&&!guided" class="ml-2">{{ item.imported.properties.funcao || item.imported.properties.formula ? 'ƒ' : '' }} Configuração do arquivo {{ item.exibirGrafico ? 'Gráfico' : '' }}</small>
               <small v-else-if="!guided" class="ml-2">{{ byId.get(item.codVariavel || 0)?.formula ? 'ƒ' : '' }} {{ item.normalidadeOverride != null ? 'Normalidade personalizada' : byId.get(item.codVariavel || 0)?.normalidade ? 'Normalidade do banco' : '' }} {{ item.exibirGrafico ? 'Gráfico' : '' }}</small>
               <StudioActionMenu :label="`Ações de ${label(item)}`" :disabled="busy || !!pending || draft.archived"><button class="action" @click.stop="editingItem = JSON.parse(JSON.stringify(item))">Detalhes, ajustes e movimento</button>

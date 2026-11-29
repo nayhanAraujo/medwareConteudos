@@ -47,6 +47,7 @@ public sealed class RealtimeVoiceSession
     private readonly RealtimeDraft _draft;
     private readonly Guid? _persistentId;
     private readonly bool _interactiveChoices;
+    private readonly bool _normalities;
     private long _persistentRevision;
     private RealtimeSelection? _selection;
     private string _turnGroup = Guid.NewGuid().ToString();
@@ -75,12 +76,13 @@ public sealed class RealtimeVoiceSession
 
     public RealtimeVoiceSession(string connection, ClaimsPrincipal user, VoiceSession stored, int? model, string key,
         RealtimeVoiceOptions config, IVoiceSessionStore store, IServiceScopeFactory scopes, Func<string, object, Task> emit,
-        CancellationToken stopping, ILogger log, IRealtimeVoiceTransport? transport = null, Action<RealtimeVoiceSession>? ended = null, Guid? persistentId = null, bool interactiveChoices = false)
+        CancellationToken stopping, ILogger log, IRealtimeVoiceTransport? transport = null, Action<RealtimeVoiceSession>? ended = null, Guid? persistentId = null, bool interactiveChoices = false, bool normalities = false)
     {
         _connection = connection; _user = user; _stored = stored; _model = model; _config = config;
         _store = store; _scopes = scopes; _emit = emit; _log = log;
         _ended = ended;
         _persistentId = persistentId;
+        _normalities = normalities;
         _interactiveChoices = interactiveChoices || persistentId.HasValue;
         _persistentRevision = stored.ImportedRevision;
         _socket = transport ?? new XaiVoiceTransport(key);
@@ -243,7 +245,7 @@ public sealed class RealtimeVoiceSession
                     instructions = "Você monta laudos em português brasileiro por ferramentas. Sempre consulte o rascunho para obter IDs. Preserve campos não mencionados. Use somente medidas do catálogo e esclareça ambiguidades. Reutilize grupoOperacao e substituirOperacao=true para corrigir a mesma intenção. Uma nova fala pode adicionar outra intenção; não desfaça tudo. Nunca confirme um salvamento: apenas prepare a proposta e aguarde o botão na interface. Não invente dados clínicos. Seja silencioso e conciso.",
                     turn_detection = new { type = "server_vad", silence_duration_ms = _config.SilenceDurationMs },
                     audio = new { input = new { format = new { type = "audio/pcm", rate = 24000 }, transcription = new { language_hint = "pt-BR", keyterms = _keyterms } } },
-                    tools = _persistentId.HasValue || _stored.ImportedDocumentJson is not null ? StudioRealtimeAdapter.Tools : RealtimeTools.Definitions
+                    tools = (_persistentId.HasValue || _stored.ImportedDocumentJson is not null ? StudioRealtimeAdapter.Tools : RealtimeTools.Definitions).Concat(_normalities ? new[] { RealtimeTools.NormalityReview } : Array.Empty<object>())
                 } }, configuration: true);
             }
             else if (type == "session.updated")
@@ -381,12 +383,19 @@ public sealed class RealtimeVoiceSession
                 TraceDispatch(call.Id, "started");
                 await _emit("ToolStarted", new { sessionId = Id, callId = call.Id, responseId = call.Response, name = call.Name });
                 using var parsed = JsonDocument.Parse(call.Arguments);
-                if (!_persistentId.HasValue && _stored.ImportedDocumentJson is null) RealtimeTools.Validate(call.Name, parsed.RootElement);
+                if (!_persistentId.HasValue && _stored.ImportedDocumentJson is null && call.Name!="revisar_normalidade") RealtimeTools.Validate(call.Name, parsed.RootElement);
                 await using var scope = _scopes.CreateAsyncScope();
                 await RealtimeVoiceManager.AuthorizeAsync(scope.ServiceProvider, _user, false, call.Token);
                 TraceDispatch(call.Id, "authorized");
                 var service = scope.ServiceProvider.GetRequiredService<IFormulasModelosService>();
-                if (_persistentId is { } persistent)
+                if (call.Name=="revisar_normalidade")
+                {
+                    if (!_normalities || !parsed.RootElement.TryGetProperty("instrucao",out var text) || text.ValueKind!=JsonValueKind.String || text.GetString()?.Length is not (>0 and <=1024))
+                        throw new InvalidOperationException("Pedido de revisão de normalidade inválido.");
+                    EnsureCurrent(call);
+                    result=new { status="awaiting_user_choice", instruction=text.GetString(), message="Aguarde a confirmação da normalidade na interface." };
+                }
+                else if (_persistentId is { } persistent)
                 {
                     var commands = scope.ServiceProvider.GetRequiredService<StudioDraftService>();
                     var commandId = Guid.ParseExact(StudioDraftService.Hash($"{Id}:{call.Id}")[..32], "N").ToString();

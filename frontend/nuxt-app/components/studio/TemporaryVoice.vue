@@ -2,17 +2,59 @@
 import { describeVoiceChange, type VoiceChangeSection } from '~/utils/voiceChange'
 import type {VoiceSessionResponse} from '~/types/voice'
 import type {RemovalBlock} from '~/utils/studioDependencies'
-import type {StudioSection,StudioVariable} from '~/types/studioDraft'
+import {isNormalityInstruction,normalitySummary} from '~/utils/studioNormality'
+import type {StudioNormality,StudioSection,StudioVariable} from '~/types/studioDraft'
 import type { MeasureMove } from '~/utils/studioGesture'
-const props=defineProps<{realtimeAvailable:boolean;busy:boolean;applying?:boolean;listening:boolean;speechSupported:boolean;speechError:string|null;transcript:string;download:()=>Promise<boolean>;measureNotice?:string;gesturesEnabled?:boolean}>()
+const props=defineProps<{realtimeAvailable:boolean;busy:boolean;applying?:boolean;listening:boolean;speechSupported:boolean;speechError:string|null;transcript:string;download:()=>Promise<boolean>;measureNotice?:string;normalities?:boolean;gesturesEnabled?:boolean}>()
 const emit=defineEmits<{started:[response:VoiceSessionResponse];speak:[];stop:[];apply:[];upload:[file:File];blocked:[block:RemovalBlock];'update:transcript':[text:string]}>()
 const store=useVoiceSessionStore(),api=useApi(),voiceApi=useVoiceApi()
 const source=ref<'new'|'open'|'json'|'image'>('new'),sourceOpen=ref(false),creating=ref(false),error=ref(''),mode=ref('steps')
+const normalCatalog=ref<StudioVariable[]>([])
+const normalEdit=ref<{session:string; id:string; code?:number|null; section:string; name:string; unit:string; summary:string; current:StudioNormality|null; revision:number; hash:string; instruction?:string}|null>(null)
+const normalSpeech=ref('')
+const normalUndo=ref<number|null>(null)
+const normalTargets=computed(()=>snapshot(store.camposScript.camposScript).flatMap(s=>s.items.map(i=>({...i,section:s.name}))))
+async function openNormality(id:string,instruction?:string){
+  const session=store.sessionId
+  if(!session || normalEdit.value || creating.value || !props.normalities)return
+  creating.value=true;error.value=''
+  try {
+    await pane.value?.stop()
+    const current=await api.get<{revision:number;normality:StudioNormality|null;codVariavel?:number}>(`/api/voice/sessions/${session}/manual/normalidade/${encodeURIComponent(id)}`)
+    const [latest,variables]=await Promise.all([voiceApi.getSession(session),api.get<{data:StudioVariable[]}>('/api/web/modelos/variaveis')])
+    if(store.sessionId!==session || latest.revision!==current.revision)throw Error('O trabalho mudou. Abra a normalidade novamente.')
+    store.applySession(latest)
+    normalCatalog.value=variables.data
+    const node=latest.dependencies?.find(n=>n.itemId===id || n.sourceId===id)
+    const field=store.camposScript.camposScript.find(f=>String(f.id)===id)
+    if(!field || !latest.documentHash)throw Error('Medida indisponível.')
+    normalEdit.value={session,id,name:field.descricao || field.nome || 'Medida',unit:field.medida||'',section:node?.sectionName||'',code:current.codVariavel??node?.codVariavel,current:current.normality,revision:current.revision,hash:latest.documentHash,instruction,
+      summary:normalitySummary({id,codVariavel:null,exibirGrafico:false,imported:{position:0,properties:{...field}}})}
+  }catch(e){error.value=e instanceof Error?e.message:'Falha ao consultar normalidade.'}finally{creating.value=false}
+}
+async function applyNormality(normality:StudioNormality|null,codVariavel?:number){
+  const edit=normalEdit.value
+  if(!edit || creating.value || edit.session!==store.sessionId || edit.revision!==store.revision)return
+  creating.value=true;error.value=''
+  try{
+    pendingManual.value??={commandId:crypto.randomUUID(),expectedHash:edit.hash,expectedRevision:edit.revision,operation:'setNormality',itemIds:[edit.id],normality,codVariavel}
+    const result=await api.post<VoiceSessionResponse>(`/api/voice/sessions/${edit.session}/manual`,pendingManual.value)
+    store.applySession(result);normalUndo.value=store.revision;pendingManual.value=null;normalEdit.value=null;manualMessage.value='Normalidade atualizada.';feedback.show([edit.id],'Normalidade atualizada em '+edit.name+'.')
+  }catch(e){if([400,403,409].includes((e as {status?:number}).status??0))pendingManual.value=null;error.value=e instanceof Error?e.message:'Falha ao aplicar normalidade.'}finally{creating.value=false}
+}
+function requestNormality(text:string){
+  if(props.normalities && !normalSpeech.value && !normalEdit.value)normalSpeech.value=text
+}
+function chooseNormalTarget(id:string){const text=normalSpeech.value;normalSpeech.value='';void openNormality(id,text)}
+function applySteps(){
+  if(props.normalities && isNormalityInstruction(props.transcript))requestNormality(props.transcript)
+  else emit('apply')
+}
 const pane=ref<{stop:()=>Promise<void>}|null>(null),active=ref(false)
 const models=ref<{codModelo:number;nome:string}[]>([]),model=ref<number|null>(null)
 const column=ref(1),lastBlocked=ref('')
 const manualMessage = ref('')
-const pendingManual=ref<{commandId:string;expectedHash:string;operation:string;itemIds:string[];sectionId?:string;beforeItemId?:string|null}|null>(null)
+const pendingManual=ref<{commandId:string;expectedHash:string;expectedRevision?:number;normality?:StudioNormality|null;codVariavel?:number;operation:string;itemIds:string[];sectionId?:string;beforeItemId?:string|null}|null>(null)
 const choice=ref<{token:string;revision:number;candidates:StudioVariable[];sections:StudioSection[]}|null>(null)
 const choiceSection=ref<string|null>(null),choiceBusy=ref(false),choiceError=ref('')
 const choiceRequest=ref<{token:string;codVariavel:number;sectionId:string;commandId:string}|null>(null)
@@ -116,6 +158,8 @@ defineExpose({locate, receiveChoice})
 </script>
 <template>
   <div class="space-y-5">
+    <StudioNormalityTarget v-if="normalSpeech" :items="normalTargets" :instruction="normalSpeech" @choose="chooseNormalTarget" @close="normalSpeech=''" />
+    <StudioNormalityEditor v-if="normalEdit && normalEdit.session===store.sessionId" :name="normalEdit.name" :unit="normalEdit.unit" :section="normalEdit.section" :summary="normalEdit.summary" :catalog="normalCatalog" :variable="normalCatalog.find(v=>v.codVariavel===normalEdit?.code)" :current="normalEdit.current" :suggestion="normalEdit.instruction" :imported="store.isImported" :stale="normalEdit.revision!==store.revision" :busy="creating" :error="error" @close="normalEdit=null" @apply="applyNormality" />
     <StudioVoiceStart v-if="!store.sessionId || sourceOpen" v-model="source" :disabled="cannotLeave" :can-cancel="!!store.sessionId" @cancel="returnToModel">
       <button v-if="source==='new'" class="rounded border border-ds-divider p-3" :disabled="creating||busy" @click="createSession()">Começar</button>
       <div v-if="source==='open'" class="flex flex-wrap gap-3"><select v-model="model" aria-label="Modelo para abrir" class="rounded border border-ds-divider bg-ds-surface p-3"><option :value="null">Selecione um modelo</option><option v-for="m in models" :key="m.codModelo" :value="m.codModelo">{{ m.nome }}</option></select><button class="rounded border border-ds-divider p-3" :disabled="!model||creating||busy" @click="createSession()">Abrir</button></div>
@@ -139,7 +183,7 @@ defineExpose({locate, receiveChoice})
         </div>
         <div class="flex gap-2 lg:hidden"><button v-for="col in [1,2]" :key="col" class="rounded border border-ds-divider p-2" :aria-pressed="column === col" @click="column = col">{{ col === 1 ? 'Coluna esquerda' : 'Coluna direita' }}</button></div>
         <div class="grid items-start gap-4 lg:grid-cols-2">
-          <StudioVoiceModelPreview v-for="col in [1,2]" :key="col" friendly removable :title="col === 1 ? 'Coluna esquerda' : 'Coluna direita'"
+          <StudioVoiceModelPreview v-for="col in [1,2]" :key="col" friendly removable :normalities="normalities" @normality="openNormality" :title="col === 1 ? 'Coluna esquerda' : 'Coluna direita'"
             :class="{ 'voice-hidden-column': column !== col }" :highlighted="highlights" movable :drag-context="store.sessionId" :destinations="destinations"
             :campos="store.camposScript.camposScript.filter(f => Number(f.coluna ?? 1) === col)"
             :disabled="cannotLeave" @remove="remove" @move="moveMeasure" />
@@ -147,11 +191,11 @@ defineExpose({locate, receiveChoice})
       </section>
       <aside class="voice-workspace-assistant space-y-4 rounded-xl border border-ds-divider bg-ds-surface-elevated p-3" aria-label="Assistente de voz">
         <StudioGestureControls v-if="gesturesEnabled && !sourceOpen" :key="store.sessionId" :model="gestureModel" :revision="store.camposScriptJson" :suspended="gesturesSuspended" @move="moveMeasure" />
-        <StudioRealtimeVoicePanel v-if="mode === 'continuous'" :key="store.sessionId" ref="pane" friendly :awaiting-choice="!!choice"
+        <StudioRealtimeVoicePanel v-if="mode === 'continuous'" :key="store.sessionId" ref="pane" @normality="requestNormality" friendly :awaiting-choice="!!choice"
           @choice="receiveChoice" @active="value => { active = value; if (value) editing() }" @blocked="emit('blocked', $event)" @fallback="switchMode('steps')" />
         <StudioDsCard v-else title="Assistente de voz">
           <StudioVoiceStepControls :model-value="transcript" :listening="listening" :supported="speechSupported" :busy="busy" :applying="applying"
-            :disabled="creating || !!pendingManual || !!choice" @speak="editing(); emit('speak')" @stop="emit('stop')" @apply="emit('apply')"
+            :disabled="creating || !!pendingManual || !!choice" @speak="editing(); emit('speak')" @stop="emit('stop')" @apply="applySteps"
             @update:model-value="value => { editing(); emit('update:transcript', value) }" />
           <p v-if="speechError" role="alert" class="mt-2 text-ds-danger">{{ speechError }}</p>
           <p v-if="measureNotice" role="alert" class="mt-2 rounded border border-amber-500 p-3 text-sm">{{ measureNotice }}</p>
@@ -159,7 +203,7 @@ defineExpose({locate, receiveChoice})
           <p v-if="lastBlocked" role="status" class="text-sm text-amber-500">{{ lastBlocked }}</p>
           <p v-if="manualMessage" role="status" class="text-sm">{{ manualMessage }}</p>
           <div v-if="pendingManual" class="rounded border border-amber-500 p-3 text-sm"><p>A confirmação desta ação ainda não chegou. Tentar novamente usa a mesma operação.</p><button class="mt-2 rounded border border-ds-divider p-2" :disabled="creating" @click="manual(null)">Tentar novamente</button></div>
-          <div v-if="store.isImported" class="flex gap-2"><button class="rounded border border-ds-divider p-2" :disabled="busy||creating||!!pendingManual||!!choice" @click="manual(null,'undo')">Desfazer</button><button class="rounded border border-ds-divider p-2" :disabled="busy||creating||!!pendingManual||!!choice" @click="manual(null,'redo')">Refazer</button></div>
+          <div v-if="store.isImported || normalUndo===store.revision" class="flex gap-2"><button class="rounded border border-ds-divider p-2" :disabled="busy||creating||!!pendingManual||!!choice" @click="manual(null,'undo')">Desfazer</button><button class="rounded border border-ds-divider p-2" :disabled="busy||creating||!!pendingManual||!!choice" v-if="store.isImported" @click="manual(null,'redo')">Refazer</button></div>
         <section v-if="recent.length && mode !== 'continuous'" class="rounded-lg border border-ds-divider p-3 text-sm">
           <h2 class="mb-2 font-semibold">Últimas alterações</h2>
           <ul class="space-y-2"><li v-for="(entry, index) in recent" :key="index">{{ entry.summary }}</li></ul>

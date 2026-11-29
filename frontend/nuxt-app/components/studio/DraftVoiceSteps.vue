@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import { isNormalityInstruction } from '~/utils/studioNormality'
 import type {StudioDraft} from '~/types/studioDraft'
-const props=defineProps<{draft:StudioDraft;disabled?:boolean}>()
-const emit=defineEmits<{updated:[draft:StudioDraft];blocked:[block:any];active:[active:boolean];editing:[];choice:[prompt:any]}>()
+const props=defineProps<{draft:StudioDraft;normalities?:boolean;disabled?:boolean}>()
+const emit=defineEmits<{normality:[text:string];updated:[draft:StudioDraft];blocked:[block:any];active:[active:boolean];editing:[];choice:[prompt:any]}>()
 const api=useApi()
 const {transcribeAudio}=useVoiceApi()
 const {isSupported,isListening,transcript,start,stop,error:speechError}=useSpeechRecognition()
@@ -10,6 +11,7 @@ const attempt=ref<{commandId:string;expectedRevision:number;transcript:string}|n
 watch([busy,isListening,attempt],()=>emit('active',busy.value||isListening.value||!!attempt.value))
 async function apply(){
   if(props.disabled||busy.value||isListening.value||!transcript.value.trim()&&!attempt.value)return
+  if(props.normalities && !attempt.value && isNormalityInstruction(transcript.value)){emit('normality', transcript.value.trim());stop();return}
   stop();busy.value=true;applying.value=true;error.value=''
   attempt.value??={commandId:crypto.randomUUID(),expectedRevision:props.draft.revision,transcript:transcript.value.trim()}
   try{emit('updated',await api.post<StudioDraft>(`/api/voice/rascunhos/${props.draft.id}/utterance`,attempt.value));attempt.value=null;transcript.value='';message.value='Alteração aplicada ao modelo.'}

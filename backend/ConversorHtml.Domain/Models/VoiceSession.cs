@@ -13,6 +13,8 @@ public class VoiceSession
     public long ImportedRevision { get; set; }
     public List<string> ImportedUndo { get; set; } = [];
     public List<string> ImportedRedo { get; set; } = [];
+    public Dictionary<string,string> NormalitySettings { get; set; } = [];
+    public (string Json, Dictionary<string,string> Settings, long Revision)? NormalityUndo { get; set; }
     public object EditGate { get; } = new();
     public Dictionary<string,string> ManualCommandHashes { get; } = [];
     public List<VoiceTranscriptEntry> TranscriptHistory { get; set; } = [];

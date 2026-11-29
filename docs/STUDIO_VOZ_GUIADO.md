@@ -131,3 +131,21 @@ escolha. Sua execução depende da compilação manual do projeto de testes.
 Microfone real, xAI, permissões de usuários, leitores de tela, conexão IIS e
 transações Firebird devem ser conferidos no ambiente de validação. Esta entrega
 não executa migrações, commit, push ou deploy.
+
+## Piloto de edição de normalidades
+
+Na configuração da API, acrescente `"NormalitiesEnabled": true` ao bloco existente
+`StudioDrafts`. O piloto usa a apresentação guiada de `/studio/voz`. O armazenamento
+usa o documento e os ajustes publicados existentes.
+
+1. Com uma medida na tela, clique em **Editar normalidade**. Confira a unidade e a
+   referência atual. Escolha uma referência do banco ou personalize as faixas por
+   população. Confira **Atual** e **Proposta** antes de aplicar.
+2. Na gravação por etapas, digite ou fale “Quero personalizar a normalidade de Peso”.
+   Repita na conversação contínua. Se houver medidas semelhantes, escolha pelo nome e seção.
+3. Em um JSON importado, substitua uma normalidade, baixe o arquivo e teste **Original
+   do arquivo**. Verifique também o desfazer, o cancelamento e uma mudança de revisão
+   durante a confirmação.
+4. Confira o resultado no formato final. O TXT aceita faixas simples com ambos os
+   limites. Para classes, comentários ou limites abertos, o editor avisa quais
+   formatos preservam os valores. Na sessão temporária com ajustes, use JSON Studio.

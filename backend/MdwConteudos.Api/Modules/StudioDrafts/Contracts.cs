@@ -1,9 +1,9 @@
 namespace MdwConteudos.Api.Modules.StudioDrafts;
 
-public sealed class StudioDraftOptions { public bool Enabled { get; set; } }
+public sealed class StudioDraftOptions { public bool Enabled { get; set; } public bool NormalitiesEnabled { get; set; } }
 public sealed record StudioImportedElement(int Position, System.Text.Json.Nodes.JsonObject Properties);
 public sealed record StudioJsonData(System.Text.Json.Nodes.JsonObject Root, List<StudioImportedElement> Components, string FileName);
-public sealed record StudioItem(string Id, int? CodVariavel, string? Descricao = null, bool ExibirGrafico = false, string? NormalidadeOverride = null, StudioImportedElement? Imported = null);
+public sealed record StudioItem(string Id, int? CodVariavel, string? Descricao = null, bool ExibirGrafico = false, string? NormalidadeOverride = null, StudioImportedElement? Imported = null, StudioNormality? Normality = null);
 public sealed record StudioSection(string Id, string Nome, int Coluna, List<StudioItem> Itens, int? CodSecao = null, StudioImportedElement? Imported = null);
 public sealed record StudioDocument(string Nome, List<StudioSection> Secoes, int? ModeloOrigem = null, long? VersaoOrigem = null, StudioJsonData? ImportedJson = null);
 public sealed record DraftView(string Id, long Revision, bool Archived, StudioDocument Document, DateTime UpdatedAt);
