@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { GestureSelection } from '~/utils/studioGesture'
 import type { CampoScript } from '~/types/voice'
 
 const props = defineProps<{
@@ -10,6 +11,7 @@ const props = defineProps<{
   highlighted?: string[]
   normalities?:boolean
   movable?: boolean
+  selection?: GestureSelection | null
   dragContext?: string
   destinations?: { id: string; title: string }[]
 }>()
@@ -84,20 +86,22 @@ const grouped = computed(() => {
       Modelo vazio. Use o microfone para adicionar campos.
     </div>
     <div v-else class="space-y-4">
-      <div v-for="(section, si) in grouped" :key="si" class="rounded-ds-btn border border-ds-divider p-3">
-        <p class="font-semibold text-ds-text">{{ section.title }}</p>
+      <div v-for="(section, si) in grouped" :key="si" class="rounded-ds-btn border border-ds-divider p-3" :class="{ 'ring-1 ring-ds-primary-accent': section.id && selection?.sectionId === section.id }">
+        <p :data-gesture-select="movable ? section.id : null" class="font-semibold text-ds-text">{{ section.title }}</p>
         <ul class="mt-2 space-y-1">
           <li
             v-for="(field, fi) in section.fields"
             :key="`${field.nome}-${fi}`"
             :data-source-id="field.id" tabindex="-1"
+            :data-gesture-select="movable && field.id != null ? section.id : null"
+            :data-gesture-select-item="field.id"
             :data-gesture-section="movable && field.id != null ? section.id : null"
             :data-gesture-item="movable && section.id ? field.id : null"
             :data-gesture-next="section.fields[fi + 1]?.id"
             :draggable="movable && !disabled && field.id != null"
             @dragstart="startDrag($event, field)" @dragend="dragging = null"
             @dragover="allowDrop($event, section.id, String(field.id))" @dragleave.self="dropTarget = null" @drop.stop.prevent="drop($event, section.id, String(field.id))"
-            :class="{ 'rounded ring-1 ring-ds-primary-accent': highlighted?.includes(String(field.id)), 'opacity-50': dragging === String(field.id), 'studio-drop-before': dropTarget === section.id + ':' + field.id }"
+            :class="{ 'rounded ring-1 ring-ds-primary-accent': highlighted?.includes(String(field.id)) || (selection?.sectionId === section.id && selection?.itemId === String(field.id)), 'opacity-50': dragging === String(field.id), 'studio-drop-before': dropTarget === section.id + ':' + field.id }"
             class="flex flex-wrap items-center gap-2 text-sm text-ds-text-secondary"
           >
             <span class="flex-1 text-ds-text">{{ field.descricao }}</span>

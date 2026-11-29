@@ -1,9 +1,11 @@
 export type MeasureMove = { sourceId: string; sectionId: string; beforeItemId: string | null }
 export type GesturePoint = { x: number; y: number }
+export type GestureSelection = { sectionId: string; itemId?: string }
 type Landmark = GesturePoint & { z: number }
 export type GestureHand = Landmark[]
 
 export const trackingGapMs = 250
+export const minimumNavigationPalm = 0.085
 const holdMs = 100
 const closeRatio = 0.34
 const openRatio = 0.48
@@ -57,6 +59,60 @@ export function createPinch() {
   }
 
   return { reset, sample }
+}
+
+export function navigationPose(hand: GestureHand, aspect: number, ratio: number | null) {
+  if (ratio === null || ratio < openRatio || !hand[0] || !hand[9]) return null
+  const distance = (a: GesturePoint, b: GesturePoint) => Math.hypot((a.x - b.x) * aspect, a.y - b.y)
+  const palm = distance(hand[0], hand[9])
+  if (palm < minimumNavigationPalm) return null
+  const fingers = [5, 9, 13, 17].map(base => {
+    const root = hand[base], joint = hand[base + 1], tip = hand[base + 3]
+    if (!root || !joint || !tip) return 'uncertain'
+    const extension = (distance(root, tip) - distance(root, joint)) / palm
+    return extension > 0.25 ? 'extended' : extension < 0.12 ? 'folded' : 'uncertain'
+  })
+  if (fingers.every(finger => finger === 'extended')) return 'palm'
+  if (fingers[0] === 'extended' && fingers.slice(1).every(finger => finger === 'folded')) return 'point'
+  return null
+}
+
+export function createGestureNavigation() {
+  let target: string | null = null
+  let since = 0
+  let anchor: GesturePoint | null = null
+  let committed = false
+  let lastFrame: number | null = null
+
+  function reset() {
+    target = null
+    anchor = null
+    committed = false
+    lastFrame = null
+  }
+
+  function sample(key: string | null, point: GesturePoint, timestamp: number, palm = false) {
+    if (lastFrame !== null && timestamp - lastFrame > trackingGapMs) reset()
+    lastFrame = timestamp
+    if (!key) {
+      reset()
+      return { progress: 0, selected: false, scrolling: false, speed: 0 }
+    }
+    if (key !== target || !anchor || (!committed && Math.hypot(point.x - anchor.x, point.y - anchor.y) > (palm ? 24 : 20))) {
+      target = key
+      anchor = point
+      since = timestamp
+      committed = false
+    }
+    const progress = Math.min(1, (timestamp - since) / (palm ? 350 : 600))
+    const selected = !palm && !committed && progress === 1
+    committed ||= progress === 1
+    const delta = point.y - anchor.y
+    const speed = palm && committed ? Math.sign(delta) * Math.min(720, Math.max(0, Math.abs(delta) - 24) * 8) : 0
+    return { progress, selected, scrolling: palm && committed, speed }
+  }
+
+  return { sample, reset }
 }
 
 export function resolveMeasureMove(

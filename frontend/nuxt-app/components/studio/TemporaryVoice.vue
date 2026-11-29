@@ -4,7 +4,7 @@ import type {VoiceSessionResponse} from '~/types/voice'
 import type {RemovalBlock} from '~/utils/studioDependencies'
 import {isNormalityInstruction,normalitySummary} from '~/utils/studioNormality'
 import type {StudioNormality,StudioSection,StudioVariable} from '~/types/studioDraft'
-import type { MeasureMove } from '~/utils/studioGesture'
+import type { GestureSelection, MeasureMove } from '~/utils/studioGesture'
 const props=defineProps<{realtimeAvailable:boolean;busy:boolean;applying?:boolean;listening:boolean;speechSupported:boolean;speechError:string|null;transcript:string;download:()=>Promise<boolean>;measureNotice?:string;normalities?:boolean;gesturesEnabled?:boolean}>()
 const emit=defineEmits<{started:[response:VoiceSessionResponse];speak:[];stop:[];apply:[];upload:[file:File];blocked:[block:RemovalBlock];'update:transcript':[text:string]}>()
 const store=useVoiceSessionStore(),api=useApi(),voiceApi=useVoiceApi()
@@ -73,6 +73,14 @@ function snapshot(fields: typeof store.camposScript.camposScript): VoiceChangeSe
   }))
 }
 const cannotLeave = computed(() => creating.value || active.value || props.busy || props.listening || !!pendingManual.value || !!choice.value)
+const gestureSelection = ref<GestureSelection | null>(null)
+watch(() => store.sessionId, () => { gestureSelection.value = null })
+watch(() => store.camposScriptJson, () => {
+  const selection = gestureSelection.value
+  if (!selection) return
+  const section = snapshot(store.camposScript.camposScript).find(s => s.id === selection.sectionId)
+  if (!section || (selection.itemId && !section.items.some(item => item.id === selection.itemId))) gestureSelection.value = null
+})
 const gestureModel = ref<HTMLElement | null>(null)
 const gesturesSuspended = computed(() => {
   if (active.value || props.listening) return 'Gestos pausados enquanto a edição por voz está ativa.'
@@ -158,7 +166,7 @@ defineExpose({locate, receiveChoice})
 </script>
 <template>
   <div class="space-y-5">
-    <StudioNormalityTarget v-if="normalSpeech" :items="normalTargets" :instruction="normalSpeech" @choose="chooseNormalTarget" @close="normalSpeech=''" />
+    <StudioNormalityTarget :selected="gestureSelection?.itemId" v-if="normalSpeech" :items="normalTargets" :instruction="normalSpeech" @choose="chooseNormalTarget" @close="normalSpeech=''" />
     <StudioNormalityEditor v-if="normalEdit && normalEdit.session===store.sessionId" :name="normalEdit.name" :unit="normalEdit.unit" :section="normalEdit.section" :summary="normalEdit.summary" :catalog="normalCatalog" :variable="normalCatalog.find(v=>v.codVariavel===normalEdit?.code)" :current="normalEdit.current" :suggestion="normalEdit.instruction" :imported="store.isImported" :stale="normalEdit.revision!==store.revision" :busy="creating" :error="error" @close="normalEdit=null" @apply="applyNormality" />
     <StudioVoiceStart v-if="!store.sessionId || sourceOpen" v-model="source" :disabled="cannotLeave" :can-cancel="!!store.sessionId" @cancel="returnToModel">
       <button v-if="source==='new'" class="rounded border border-ds-divider p-3" :disabled="creating||busy" @click="createSession()">Começar</button>
@@ -184,13 +192,13 @@ defineExpose({locate, receiveChoice})
         <div class="flex gap-2 lg:hidden"><button v-for="col in [1,2]" :key="col" class="rounded border border-ds-divider p-2" :aria-pressed="column === col" @click="column = col">{{ col === 1 ? 'Coluna esquerda' : 'Coluna direita' }}</button></div>
         <div class="grid items-start gap-4 lg:grid-cols-2">
           <StudioVoiceModelPreview v-for="col in [1,2]" :key="col" friendly removable :normalities="normalities" @normality="openNormality" :title="col === 1 ? 'Coluna esquerda' : 'Coluna direita'"
-            :class="{ 'voice-hidden-column': column !== col }" :highlighted="highlights" movable :drag-context="store.sessionId" :destinations="destinations"
+            :class="{ 'voice-hidden-column': column !== col }" :highlighted="highlights" :selection="gestureSelection" movable :drag-context="store.sessionId" :destinations="destinations"
             :campos="store.camposScript.camposScript.filter(f => Number(f.coluna ?? 1) === col)"
             :disabled="cannotLeave" @remove="remove" @move="moveMeasure" />
         </div>
       </section>
       <aside class="voice-workspace-assistant space-y-4 rounded-xl border border-ds-divider bg-ds-surface-elevated p-3" aria-label="Assistente de voz">
-        <StudioGestureControls v-if="gesturesEnabled && !sourceOpen" :key="store.sessionId" :model="gestureModel" :revision="store.camposScriptJson" :suspended="gesturesSuspended" @move="moveMeasure" />
+        <StudioGestureControls v-if="gesturesEnabled && !sourceOpen" :key="store.sessionId" :model="gestureModel" :revision="store.camposScriptJson" :suspended="gesturesSuspended" @select="gestureSelection = $event" @move="moveMeasure" />
         <StudioRealtimeVoicePanel v-if="mode === 'continuous'" :key="store.sessionId" ref="pane" @normality="requestNormality" friendly :awaiting-choice="!!choice"
           @choice="receiveChoice" @active="value => { active = value; if (value) editing() }" @blocked="emit('blocked', $event)" @fallback="switchMode('steps')" />
         <StudioDsCard v-else title="Assistente de voz">

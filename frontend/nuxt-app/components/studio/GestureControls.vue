@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { createPinch, pinchRatio, resolveMeasureMove, trackingGapMs, type GestureHand, type GesturePoint, type MeasureMove } from '~/utils/studioGesture'
+import { createGestureNavigation, createPinch, minimumNavigationPalm, navigationPose, pinchRatio, resolveMeasureMove, trackingGapMs, type GestureHand, type GesturePoint, type GestureSelection, type MeasureMove } from '~/utils/studioGesture'
 
 const props = defineProps<{
   model: HTMLElement | null
   revision: string | number | null
   suspended?: string
 }>()
-const emit = defineEmits<{ move: [move: MeasureMove] }>()
+const emit = defineEmits<{ move: [move: MeasureMove]; select: [selection: GestureSelection] }>()
 const base = useRuntimeConfig().app.baseURL
 const video = ref<HTMLVideoElement | null>(null)
 const state = ref<'off' | 'starting' | 'ready'>('off')
@@ -17,6 +17,12 @@ const outline = ref<DOMRect | null>(null)
 const line = ref<{ x: number; y: number; width: number } | null>(null)
 const grabbed = ref<string | null>(null)
 const pinch = createPinch()
+const navigation = createGestureNavigation()
+const progress = ref(0)
+const scrolling = ref(false)
+const selectionStatus = ref('')
+let scrollSpeed = 0
+let lastRender = 0
 const trackingHint = ref('')
 const zone = '(min-width: 1024px)'
 
@@ -42,6 +48,60 @@ function reset() {
   line.value = null
   grabbed.value = null
   dragSections = []
+  resetNavigation()
+  selectionStatus.value = ''
+}
+
+function resetNavigation() {
+  navigation.reset()
+  scrolling.value = false
+  progress.value = 0
+  scrollSpeed = 0
+}
+
+function scrollModel(delta: number) {
+  const model = props.model
+  if (!model) return
+  const style = getComputedStyle(model)
+  if (model.scrollHeight > model.clientHeight && /^(auto|scroll)$/.test(style.overflowY)) {
+    model.scrollBy({ top: delta, behavior: 'instant' })
+  } else {
+    const rect = model.getBoundingClientRect()
+    if (rect.bottom > 0 && rect.top < window.innerHeight) window.scrollBy({ top: delta, behavior: 'instant' })
+    else resetNavigation()
+  }
+}
+
+function updateNavigation(hand: GestureHand, aspect: number, ratio: number | null, timestamp: number, point: GesturePoint) {
+  const pose = navigationPose(hand, aspect, ratio)
+  const model = props.model
+  const palm = { x: (1 - (hand[0]!.x + hand[9]!.x) / 2) * window.innerWidth, y: (hand[0]!.y + hand[9]!.y) / 2 * window.innerHeight }
+  const hitPoint = pose === 'palm' ? palm : point
+  const hit = document.elementFromPoint(hitPoint.x, hitPoint.y)
+  if (pose === 'palm' && (scrolling.value || (hit && model?.contains(hit)))) {
+    const result = navigation.sample('palm', palm, timestamp, true)
+    progress.value = result.progress
+    scrolling.value = result.scrolling
+    scrollSpeed = result.speed
+    outline.value = null
+    return
+  }
+  const target = pose === 'point' ? hit?.closest<HTMLElement>('[data-gesture-select]') : null
+  const sectionId = target?.dataset.gestureSelect
+  if (!target || !sectionId || !model?.contains(target)) {
+    resetNavigation()
+    return
+  }
+  const itemId = target.dataset.gestureSelectItem
+  const result = navigation.sample(JSON.stringify([sectionId, itemId]), point, timestamp)
+  outline.value = target.getBoundingClientRect()
+  progress.value = result.progress
+  scrolling.value = false
+  scrollSpeed = 0
+  if (result.selected) {
+    emit('select', { sectionId, itemId })
+    selectionStatus.value = itemId ? 'Medida selecionada.' : 'Seção selecionada.'
+  }
 }
 
 function stop() {
@@ -96,14 +156,14 @@ function updateHand(hand: GestureHand | null, timestamp: number, aspect: number)
   const index = hand?.[8]
   const ratio = hand && pinchRatio(hand, aspect)
   const action = pinch.sample(ratio, timestamp)
-  if (!index || action === 'lost') {
+  if (!hand || !index || action === 'lost') {
     reset()
     trackingHint.value = 'Mostre a mão aberta à câmera para começar.'
     return
   }
   const wrist = hand?.[0], palm = hand?.[9]
   const palmSize = wrist && palm ? Math.hypot((palm.x - wrist.x) * aspect, palm.y - wrist.y) : 0
-  trackingHint.value = palmSize < 0.085 ? 'A mão aparece pequena. Aproxime-a um pouco da câmera para facilitar a pinça.' : ''
+  trackingHint.value = palmSize < minimumNavigationPalm ? 'A mão aparece pequena. Aproxime-a um pouco da câmera.' : ''
 
   // A smaller active area in the image lets the cursor reach the viewport edges comfortably.
   const map = (value: number, size: number) => Math.max(0, Math.min(size - 1, (value - 0.04) / 0.92 * size))
@@ -132,16 +192,21 @@ function updateHand(hand: GestureHand | null, timestamp: number, aspect: number)
     line.value = null
     if (move && valid && dragRevision === props.revision && !blocked()) emit('move', move)
   }
+  if (sourceId || action === 'grab' || action === 'release') resetNavigation()
+  else updateNavigation(hand, aspect, ratio, timestamp, smooth)
 }
 
 function render() {
   animation = requestAnimationFrame(render)
   const now = performance.now()
+  const elapsed = lastRender ? Math.min(now - lastRender, 32) : 0
+  lastRender = now
   if (blocked()) {
     reset()
     return
   }
   if (lastResult && now - lastResult > trackingGapMs) reset()
+  if (scrolling.value && scrollSpeed) scrollModel(scrollSpeed * elapsed / 1000)
   if (grabbed.value && cursor.value) {
     const y = cursor.value.y
     const edge = 64
@@ -277,7 +342,14 @@ onBeforeUnmount(() => {
     <video v-show="state === 'ready'" ref="video" class="aspect-[4/3] w-32 -scale-x-100 rounded bg-black object-contain" muted playsinline aria-hidden="true" />
     <p v-if="suspended" role="status">{{ suspended }}</p>
     <p v-else-if="state === 'starting'" role="status">Aguardando câmera e reconhecimento de mãos…</p>
-    <p v-else-if="state === 'ready'" role="status">{{ grabbed ? 'Medida selecionada. Abra os dedos sobre a linha de destino para soltar.' : trackingHint || 'Câmera ativa. Aponte, faça a pinça para pegar e abra os dedos para soltar.' }}</p>
+    <p v-else-if="state === 'ready'" role="status">{{ grabbed ? 'Medida na pinça. Abra os dedos sobre a linha de destino para soltar.' : scrolling ? 'Rolagem ativa.' : trackingHint || selectionStatus || 'Câmera ativa.' }}</p>
+    <details><summary>Como usar os gestos</summary>
+      <ul class="mt-2 list-disc space-y-1 pl-5">
+        <li>Aponte e mantenha o indicador sobre uma medida ou título para selecionar.</li>
+        <li>Abra a palma sobre o modelo, aguarde a ativação e mova a mão para cima ou para baixo para rolar.</li>
+        <li>Faça uma pinça sobre a medida e solte os dedos no destino para movê-la. Use Esc para cancelar.</li>
+      </ul>
+    </details>
     <p v-if="error" role="alert" class="text-ds-danger">{{ error }}</p>
   </section>
   <Teleport to="body">
@@ -288,6 +360,10 @@ onBeforeUnmount(() => {
         :style="{ left: line.x + 'px', top: line.y + 'px', width: line.width + 'px' }" />
       <div class="absolute size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-current shadow"
         :class="{ 'bg-current': grabbed }" :style="{ left: cursor.x + 'px', top: cursor.y + 'px' }" />
+      <div v-if="progress > 0 && progress < 1" class="absolute h-1 w-8 -translate-x-1/2 overflow-hidden rounded bg-ds-surface"
+        :style="{ left: cursor.x + 'px', top: cursor.y + 13 + 'px' }">
+        <div class="h-full bg-current" :style="{ width: progress * 100 + '%' }" />
+      </div>
     </div>
   </Teleport>
 </template>

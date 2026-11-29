@@ -56,6 +56,18 @@ const feedback = useVoiceFeedback()
 const highlight = feedback.highlighted
 const lastChange = feedback.message
 const dropTarget = ref<string | null>(null)
+function selectByGesture(selection: { sectionId:string; itemId?:string }) {
+  const section = draft.value?.document.secoes.find(s => s.id === selection.sectionId)
+  if (!section || (selection.itemId && !section.itens.some(item => item.id === selection.itemId))) return
+  selectedSection.value = section.id
+  selectedItem.value = selection.itemId ?? null
+}
+watch(() => draft.value?.document, document => {
+  const section = document?.secoes.find(s => s.id === selectedSection.value)
+  if (!section) selectedSection.value = null
+  if (!section?.itens.some(item => item.id === selectedItem.value)) selectedItem.value = null
+})
+
 const gestureModel = ref<HTMLElement | null>(null)
 const gesturesSuspended = computed(() => {
   if (voiceActive.value) return 'Gestos pausados enquanto a edição por voz está ativa.'
@@ -335,7 +347,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
         <StudioRealtimeVoicePanel v-if="enableVoice" :key="draft.id" :draft-id="draft.id" :context="context" @active="voiceActive = $event" @updated="accept($event)" @choice="receiveChoice" @blocked="blocked=$event" />
       </StudioDsCard>
       <aside v-if="guided" class="voice-workspace-assistant space-y-4 rounded-xl border border-ds-divider bg-ds-surface-elevated p-3" aria-label="Assistente de voz">
-        <StudioGestureControls v-if="gesturesEnabled && !sourceOpen" :key="draft.id" :model="gestureModel" :revision="draft.revision" :suspended="gesturesSuspended" @move="moveMeasure" />
+        <StudioGestureControls v-if="gesturesEnabled && !sourceOpen" :key="draft.id" :model="gestureModel" :revision="draft.revision" :suspended="gesturesSuspended" @select="selectByGesture" @move="moveMeasure" />
         <StudioRealtimeVoicePanel v-if="voiceMode==='continuous'" @normality="requestNormality" ref="voicePanel" :key="draft.id" friendly :draft-id="draft.id" :context="context" :catalog="catalog" :section-name="sectionLabel" :awaiting-choice="!!choices" @active="value => { voiceActive = value; if (value) editing() }" @updated="accept($event)" @choice="receiveChoice" @blocked="blocked=$event" @fallback="switchVoice('steps')" />
         <StudioDraftVoiceSteps v-else :normalities="normalities" @normality="requestNormality" ref="stepPanel" :key="draft.id" :draft="draft" :disabled="busy || !!pending || !!choices || draft.archived" @choice="receiveChoice" @editing="editing" @updated="accept($event)" @blocked="blocked=$event" @active="voiceActive=$event" />
         <div class="rounded-xl border border-ds-divider p-4 text-sm"><p>Seção selecionada: <strong>{{ sectionLabel||'selecione uma seção no modelo' }}</strong></p><div class="mt-2 flex flex-wrap gap-2"><button class="action" :disabled="busy||!!pending||!!choices" @click="send('undo',{})">Desfazer</button><button class="action" :disabled="busy||!!pending||!!choices" @click="send('redo',{})">Refazer</button></div><p v-if="lastBlocked" role="status" class="mt-2 text-amber-500">{{ lastBlocked }}</p></div>
@@ -359,11 +371,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
           <h3 class="mb-3">{{ column === 1 ? 'Coluna esquerda' : 'Coluna direita' }}</h3>
           <section v-for="section in draft.document.secoes.filter(s => s.coluna === column)" :key="section.id" :data-studio-id="section.id" tabindex="0" :aria-label="`Seção ${section.nome}`" @keydown.enter.self="selectedSection=section.id" class="mb-3 rounded border p-3" :class="[selectedSection === section.id ? 'studio-selected-section' : 'border-ds-divider', { 'ring-1 ring-blue-500': highlight.includes(section.id) }]" @click="selectedSection = section.id">
             <header :draggable="!busy && !pending && !draft.archived" @dragend="endDrag" class="mb-2 flex flex-wrap items-center gap-2" @dragstart.stop="drag = {sectionId: section.id}">
-              <i class="bi bi-grip-vertical text-ds-muted" aria-hidden="true" /><strong class="flex-1">{{ section.nome }}</strong><StudioActionMenu :label="`Ações da seção ${section.nome}`" :disabled="busy || !!pending || draft.archived"><button class="action" @click.stop="editingSection = JSON.parse(JSON.stringify(section))">Renomear ou mover</button>
+              <i class="bi bi-grip-vertical text-ds-muted" aria-hidden="true" /><strong :data-gesture-select="section.id" class="flex-1">{{ section.nome }}</strong><StudioActionMenu :label="`Ações da seção ${section.nome}`" :disabled="busy || !!pending || draft.archived"><button class="action" @click.stop="editingSection = JSON.parse(JSON.stringify(section))">Renomear ou mover</button>
               <button class="action" :disabled="busy || !!pending" @click.stop="confirm('Esvaziar seção?', 'As medidas serão removidas apenas do rascunho.').then(r => r.isConfirmed && send('clearSection', {sectionId: section.id}))">Esvaziar</button>
               <button class="action" :disabled="busy || !!pending" @click.stop="confirm('Excluir seção?', 'Os campos desta seção sairão do rascunho.').then(r => r.isConfirmed && send('deleteSection', {sectionId: section.id}))">Excluir</button></StudioActionMenu>
             </header>
-            <div v-for="(item, index) in section.itens" :key="item.id" :data-studio-id="item.id" :data-gesture-item="item.id" :data-gesture-section="section.id" :data-gesture-next="section.itens[index + 1]?.id" tabindex="-1" :draggable="!busy && !pending && !draft.archived" @dragend="endDrag" class="mb-2 flex flex-wrap items-center gap-2 rounded bg-ds-surface px-3 py-2 text-sm" :class="{'ring-1 ring-blue-500': highlight.includes(item.id), 'studio-drop-before': dropTarget === section.id + ':' + index, 'border border-amber-500': !item.codVariavel}" @dragstart.stop="drag = {itemId: item.id}" @dragover.stop.prevent="markDrop(section.id, index)" @dragleave.self="dropTarget = null" @drop.stop.prevent="drop(section, index)" @click.stop="selectedSection = section.id; selectedItem = item.id">
+            <div v-for="(item, index) in section.itens" :key="item.id" :data-studio-id="item.id" :data-gesture-select="section.id" :data-gesture-select-item="item.id" :data-gesture-item="item.id" :data-gesture-section="section.id" :data-gesture-next="section.itens[index + 1]?.id" tabindex="-1" :draggable="!busy && !pending && !draft.archived" @dragend="endDrag" class="mb-2 flex flex-wrap items-center gap-2 rounded bg-ds-surface px-3 py-2 text-sm" :class="{'ring-1 ring-blue-500': highlight.includes(item.id) || selectedItem === item.id, 'studio-drop-before': dropTarget === section.id + ':' + index, 'border border-amber-500': !item.codVariavel}" @dragstart.stop="drag = {itemId: item.id}" @dragover.stop.prevent="markDrop(section.id, index)" @dragleave.self="dropTarget = null" @drop.stop.prevent="drop(section, index)" @click.stop="selectedSection = section.id; selectedItem = item.id">
               <i class="bi bi-grip-vertical text-ds-muted" aria-hidden="true" /><span class="flex-1">{{ label(item) }}</span><small class="ml-2"><span v-if="!guided">{{ item.imported?.properties.nome ?? byId.get(item.codVariavel || 0)?.sigla }} </span>{{ item.imported?.properties.medida ?? byId.get(item.codVariavel || 0)?.unidade }}</small>
               <button v-if="guided && normalities" type="button" draggable="true" @dragstart.stop.prevent class="basis-full text-left text-xs text-ds-primary-accent underline" :disabled="busy || !!pending || draft.archived" @click.stop="openNormality(item,section.nome)">Editar normalidade · {{ normalityOrigin(item,byId.get(item.codVariavel || 0)) }}</button>
               <small v-if="item.imported&&!guided" class="ml-2">{{ item.imported.properties.funcao || item.imported.properties.formula ? 'ƒ' : '' }} Configuração do arquivo {{ item.exibirGrafico ? 'Gráfico' : '' }}</small>

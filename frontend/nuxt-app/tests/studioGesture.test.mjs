@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { stripTypeScriptTypes } from 'node:module'
 import test from 'node:test'
 import { reactive, ref, watch } from 'vue'
-import { createPinch, pinchRatio, resolveMeasureMove, trackingGapMs } from '../utils/studioGesture.ts'
+import { createGestureNavigation, createPinch, minimumNavigationPalm, navigationPose, pinchRatio, resolveMeasureMove, trackingGapMs } from '../utils/studioGesture.ts'
 
 test('pinch requires a stable open hand and ignores tremor between thresholds', () => {
   const pinch = createPinch()
@@ -92,12 +92,14 @@ function fixture() {
   const setup = new Function(
     'defineProps', 'defineEmits', 'useRuntimeConfig', 'ref', 'watch', 'onMounted', 'onBeforeUnmount',
     'createPinch', 'pinchRatio', 'resolveMeasureMove', 'trackingGapMs', 'window', 'document', 'getComputedStyle',
+    'createGestureNavigation', 'minimumNavigationPalm', 'navigationPose',
     script + '\nreturn { updateHand, escape, grabbed, line }'
   )
   const view = setup(
     () => props, () => (type, move) => events.push([type, move]), () => ({ app: { baseURL: '/' } }),
     ref, watch, () => {}, () => {}, createPinch, pinchRatio, resolveMeasureMove, trackingGapMs,
-    { innerWidth: 1100, innerHeight: 800 }, document, () => ({ visibility: 'visible' })
+    { innerWidth: 1100, innerHeight: 800 }, document, () => ({ visibility: 'visible' }),
+    createGestureNavigation, minimumNavigationPalm, navigationPose
   )
   function sample(ratio, time) {
     const hand = []
@@ -151,4 +153,50 @@ test('release cannot move the measure after cancellation or over an invalid targ
     gesture.release()
     assert.deepEqual(gesture.events, [])
   }
+})
+
+test('pointing requires a stable target for 600 ms and selects once per hold', () => {
+  const navigation = createGestureNavigation()
+  const point = { x: 100, y: 100 }
+  navigation.sample('measure', point, 0)
+  navigation.sample('measure', point, 200)
+  navigation.sample('section', point, 400)
+  navigation.sample('section', point, 600)
+  navigation.sample('section', { x: 125, y: 100 }, 800)
+  const stable = { x: 126, y: 101 }
+  assert.equal(navigation.sample('section', stable, 1000).selected, false)
+  assert.equal(navigation.sample('section', stable, 1200).selected, false)
+  assert.equal(navigation.sample('section', stable, 1400).selected, true)
+  assert.equal(navigation.sample('section', stable, 1500).selected, false)
+  assert.equal(navigation.sample('section', stable, 1800).progress, 0)
+})
+
+test('palm uses a neutral zone and must stabilize again after a reset', () => {
+  const navigation = createGestureNavigation()
+  const sample = (y, at) => navigation.sample('palm', { x:100, y }, at, true)
+  sample(100, 0)
+  sample(100, 200)
+  assert.equal(sample(101, 350).scrolling, true)
+  assert.equal(sample(112, 400).speed, 0)
+  assert.equal(sample(300, 500).speed, 720)
+  assert.ok(sample(50, 600).speed < 0)
+  navigation.reset()
+  assert.equal(sample(100, 610).scrolling, false)
+  assert.equal(sample(100, 800).scrolling, false)
+  assert.equal(sample(100, 960).scrolling, true)
+})
+
+test('navigation distinguishes pointing and palm and yields to pinch or distance', () => {
+  const hand = Array.from({length:21}, () => ({x:0.5, y:0.5, z:0}))
+  hand[0].y = 0.65
+  for (const base of [5,9,13,17]) {
+    hand[base+1].y = 0.47
+    hand[base+3].y = 0.40
+  }
+  assert.equal(navigationPose(hand, 1, 0.8), 'palm')
+  for (const tip of [12,16,20]) hand[tip].y = 0.48
+  assert.equal(navigationPose(hand, 1, 0.8), 'point')
+  assert.equal(navigationPose(hand, 1, 0.34), null)
+  hand[0].y = 0.55
+  assert.equal(navigationPose(hand, 1, 0.8), null)
 })
