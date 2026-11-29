@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { stripTypeScriptTypes } from 'node:module'
 import test from 'node:test'
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
+import { dropAfterMidpoint, filterGestureCursor, framingHint, handBounds, projectHandBounds } from '../utils/studioGesture.ts'
 import { createGestureNavigation, createPinch, minimumNavigationPalm, navigationPose, pinchRatio, resolveMeasureMove, trackingGapMs } from '../utils/studioGesture.ts'
 
 test('pinch requires a stable open hand and ignores tremor between thresholds', () => {
@@ -69,7 +70,7 @@ test('resolves downward reorder, cross-column and empty section using the same a
 
 const component = await readFile(new URL('../components/studio/GestureControls.vue', import.meta.url), 'utf8')
 const script = stripTypeScriptTypes(component.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm, ''))
-function fixture() {
+function fixture(precision = false) {
   const elements = [
     { gestureSection: 'left', gestureItem: 'weight', gestureNext: 'height' },
     { gestureSection: 'left', gestureItem: 'height' },
@@ -93,13 +94,16 @@ function fixture() {
     'defineProps', 'defineEmits', 'useRuntimeConfig', 'ref', 'watch', 'onMounted', 'onBeforeUnmount',
     'createPinch', 'pinchRatio', 'resolveMeasureMove', 'trackingGapMs', 'window', 'document', 'getComputedStyle',
     'createGestureNavigation', 'minimumNavigationPalm', 'navigationPose',
+    'inject', 'computed', 'dropAfterMidpoint', 'filterGestureCursor', 'framingHint', 'handBounds', 'projectHandBounds',
     script + '\nreturn { updateHand, escape, grabbed, line }'
   )
   const view = setup(
     () => props, () => (type, move) => events.push([type, move]), () => ({ app: { baseURL: '/' } }),
     ref, watch, () => {}, () => {}, createPinch, pinchRatio, resolveMeasureMove, trackingGapMs,
     { innerWidth: 1100, innerHeight: 800 }, document, () => ({ visibility: 'visible' }),
-    createGestureNavigation, minimumNavigationPalm, navigationPose
+    createGestureNavigation, minimumNavigationPalm, navigationPose,
+    (_, defaults) => ({ ...defaults(), precision: ref(precision) }), computed,
+    dropAfterMidpoint, filterGestureCursor, framingHint, handBounds, projectHandBounds
   )
   function sample(ratio, time) {
     const hand = []
@@ -199,4 +203,55 @@ test('navigation distinguishes pointing and palm and yields to pinch or distance
   assert.equal(navigationPose(hand, 1, 0.34), null)
   hand[0].y = 0.55
   assert.equal(navigationPose(hand, 1, 0.8), null)
+})
+
+test('mirror and zoom project hand bounds around the center of the frame', () => {
+  const bounds = handBounds([{ x:0.125,y:0.25,z:0 }, { x:0.5,y:0.75,z:0 }])
+  for (const [zoom, right, top] of [[1,0.875,0.25], [1.5,1.0625,0.125], [2,1.25,0]]) {
+    assert.deepEqual(projectHandBounds(bounds, zoom), { left:0.5, right, top, bottom:1-top })
+  }
+  assert.match(framingHint(null, 0, 1), /Mostre/)
+  assert.match(framingHint({ ...bounds, left:0.02 }, 0.2, 1), /Centralize/)
+  assert.match(framingHint(bounds, 0.05, 1), /Aproxime/)
+  assert.match(framingHint(bounds, 0.2, 2), /Volte para 1×/)
+  assert.equal(framingHint(bounds, 0.2, 1), 'Mão enquadrada.')
+})
+
+test('precision filters tremor, retains normal response outside precision and reaches the edge', () => {
+  const viewport = { x:1000, y:800 }
+  const start = { x:500, y:400 }
+  assert.deepEqual(filterGestureCursor(start, { x:503,y:401 }, true, false, viewport), start)
+  assert.equal(filterGestureCursor(start, { x:600,y:400 }, false, false, viewport).x, 524)
+  assert.equal(filterGestureCursor(start, { x:600,y:400 }, true, false, viewport).x, 516)
+  assert.equal(filterGestureCursor(start, { x:600,y:400 }, true, true, viewport).x, 512)
+  let point = start
+  for (let i=0; i<100; i++) point = filterGestureCursor(point, { x:999,y:0 }, true, true, viewport)
+  assert.deepEqual(point, { x:999,y:0 })
+})
+
+test('drop side is stable within 8 px and resets on a new row', () => {
+  assert.equal(dropAfterMidpoint(7, false), false)
+  assert.equal(dropAfterMidpoint(9, false), true)
+  assert.equal(dropAfterMidpoint(-8, true), true)
+  assert.equal(dropAfterMidpoint(-9, true), false)
+  assert.equal(dropAfterMidpoint(1, undefined), true)
+})
+
+test('precision cannot commit after leaving a drop target or cancelling', () => {
+  const invalid = fixture(true)
+  invalid.pointAt(-1)
+  invalid.release()
+  assert.deepEqual(invalid.events, [])
+  const cancelled = fixture(true)
+  cancelled.pointAt(1)
+  cancelled.view.escape({ key:'Escape' })
+  cancelled.release()
+  assert.deepEqual(cancelled.events, [])
+})
+
+test('precision still commits once when the indicated destination is valid', () => {
+  const gesture = fixture(true)
+  gesture.pointAt(2)
+  gesture.release()
+  assert.deepEqual(gesture.events, [['move', { sourceId:'weight', sectionId:'right', beforeItemId:null }]])
 })

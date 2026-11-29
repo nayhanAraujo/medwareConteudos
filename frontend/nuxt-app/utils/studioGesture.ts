@@ -10,6 +10,55 @@ const holdMs = 100
 const closeRatio = 0.34
 const openRatio = 0.48
 
+export type HandBounds = { left: number; top: number; right: number; bottom: number }
+
+export function handBounds(hand: GestureHand): HandBounds | null {
+  if (!hand.length) return null
+  const xs = hand.map(point => point.x)
+  const ys = hand.map(point => point.y)
+  return { left: Math.min(...xs), right: Math.max(...xs), top: Math.min(...ys), bottom: Math.max(...ys) }
+}
+
+export function projectHandBounds(bounds: HandBounds, zoom: number): HandBounds {
+  const project = (value: number) => 0.5 + (value - 0.5) * zoom
+  return {
+    left: project(1 - bounds.right), right: project(1 - bounds.left),
+    top: project(bounds.top), bottom: project(bounds.bottom)
+  }
+}
+
+export function framingHint(bounds: HandBounds | null, palmSize: number, zoom: number) {
+  if (!bounds) return 'Mostre a mão à câmera.'
+  const nearEdge = bounds.left < 0.05 || bounds.top < 0.05 || bounds.right > 0.95 || bounds.bottom > 0.95
+  if (nearEdge) return 'Centralize a mão.'
+  if (palmSize < minimumNavigationPalm) return 'Aproxime a mão da câmera.'
+  const projected = projectHandBounds(bounds, zoom)
+  if (projected.left < 0 || projected.top < 0 || projected.right > 1 || projected.bottom > 1) {
+    return 'Volte para 1× para ver a mão inteira.'
+  }
+  return 'Mão enquadrada.'
+}
+
+export function filterGestureCursor(
+  previous: GesturePoint | null, next: GesturePoint, precision: boolean, grabbed: boolean, viewport: GesturePoint
+): GesturePoint {
+  if (!previous) return next
+  const alpha = precision ? (grabbed ? 0.12 : 0.16) : 0.24
+  const dx = next.x - previous.x
+  const dy = next.y - previous.y
+  const withinDeadZone = precision && Math.hypot(dx, dy) <= 4
+  const axis = (current: number, delta: number, raw: number, size: number) => {
+    if (precision && (raw === 0 || raw === size - 1) && Math.abs(delta) <= 4) return raw
+    return withinDeadZone ? current : current + delta * alpha
+  }
+  return { x: axis(previous.x, dx, next.x, viewport.x), y: axis(previous.y, dy, next.y, viewport.y) }
+}
+
+export function dropAfterMidpoint(offset: number, previousSide: boolean | undefined) {
+  if (previousSide === undefined || Math.abs(offset) > 8) return offset >= 0
+  return previousSide
+}
+
 export function pinchRatio(hand: GestureHand, aspect: number) {
   // Estimated depth is noisier than image coordinates when the hand appears small.
   const distance = (a: Landmark, b: Landmark) =>

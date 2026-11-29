@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { createGestureNavigation, createPinch, minimumNavigationPalm, navigationPose, pinchRatio, resolveMeasureMove, trackingGapMs, type GestureHand, type GesturePoint, type GestureSelection, type MeasureMove } from '~/utils/studioGesture'
+import { createGestureNavigation, createPinch, navigationPose, pinchRatio, resolveMeasureMove, trackingGapMs, type GestureHand, type GesturePoint, type GestureSelection, type MeasureMove } from '~/utils/studioGesture'
+import type { Ref } from 'vue'
+import { dropAfterMidpoint, filterGestureCursor, framingHint, handBounds, projectHandBounds, type HandBounds } from '~/utils/studioGesture'
 
 const props = defineProps<{
   model: HTMLElement | null
@@ -23,7 +25,13 @@ const scrolling = ref(false)
 const selectionStatus = ref('')
 let scrollSpeed = 0
 let lastRender = 0
-const trackingHint = ref('')
+const { expanded, zoom, precision } = inject<{ expanded: Ref<boolean>; zoom: Ref<number>; precision: Ref<boolean> }>(
+  'studioGesturePreferences', () => ({ expanded: ref(false), zoom: ref(1), precision: ref(false) }), true
+)
+const bounds = ref<HandBounds | null>(null)
+const palmSize = ref(0)
+const previewBounds = computed(() => bounds.value ? projectHandBounds(bounds.value, expanded.value ? zoom.value : 1) : null)
+const guide = computed(() => framingHint(bounds.value, palmSize.value, expanded.value ? zoom.value : 1))
 const zone = '(min-width: 1024px)'
 
 let screen: MediaQueryList
@@ -38,9 +46,11 @@ let lastResult = 0
 let dragRevision: typeof props.revision
 let dragSections: { id: string; items: string[] }[] = []
 let smooth: GesturePoint | null = null
+let previousDrop: { node: HTMLElement; after: boolean } | null = null
 
 function reset() {
-  trackingHint.value = ''
+  bounds.value = null
+  palmSize.value = 0
   pinch.reset()
   cursor.value = null
   smooth = null
@@ -48,6 +58,7 @@ function reset() {
   line.value = null
   grabbed.value = null
   dragSections = []
+  previousDrop = null
   resetNavigation()
   selectionStatus.value = ''
 }
@@ -144,12 +155,20 @@ function measureOrder() {
 
 function targetAt(point: GesturePoint) {
   const target = document.elementFromPoint(point.x, point.y)?.closest<HTMLElement>('[data-gesture-section]')
-  if (!target || !props.model?.contains(target)) return null
+  if (!target || !props.model?.contains(target)) {
+    previousDrop = null
+    return null
+  }
   const { gestureSection: sectionId, gestureItem: itemId, gestureNext } = target.dataset
-  if (!sectionId) return null
+  if (!sectionId) {
+    previousDrop = null
+    return null
+  }
   const rect = target.getBoundingClientRect()
-  const after = !itemId || point.y >= rect.top + rect.height / 2
-  return { sectionId, itemId, beforeItemId: after ? gestureNext || null : itemId ?? null, rect, after }
+  const lastSide = precision.value && grabbed.value && previousDrop?.node === target ? previousDrop.after : undefined
+  const after = !itemId || dropAfterMidpoint(point.y - (rect.top + rect.height / 2), lastSide)
+  previousDrop = grabbed.value && itemId ? { node: target, after } : null
+  return { node: target, sectionId, itemId, beforeItemId: after ? gestureNext || null : itemId ?? null, rect, after }
 }
 
 function updateHand(hand: GestureHand | null, timestamp: number, aspect: number) {
@@ -158,18 +177,17 @@ function updateHand(hand: GestureHand | null, timestamp: number, aspect: number)
   const action = pinch.sample(ratio, timestamp)
   if (!hand || !index || action === 'lost') {
     reset()
-    trackingHint.value = 'Mostre a mão aberta à câmera para começar.'
     return
   }
   const wrist = hand?.[0], palm = hand?.[9]
-  const palmSize = wrist && palm ? Math.hypot((palm.x - wrist.x) * aspect, palm.y - wrist.y) : 0
-  trackingHint.value = palmSize < minimumNavigationPalm ? 'A mão aparece pequena. Aproxime-a um pouco da câmera.' : ''
+  palmSize.value = wrist && palm ? Math.hypot((palm.x - wrist.x) * aspect, palm.y - wrist.y) : 0
+  bounds.value = handBounds(hand)
 
   // A smaller active area in the image lets the cursor reach the viewport edges comfortably.
   const map = (value: number, size: number) => Math.max(0, Math.min(size - 1, (value - 0.04) / 0.92 * size))
   const x = map(1 - index.x, window.innerWidth)
   const y = map(index.y, window.innerHeight)
-  smooth = smooth ? { x: smooth.x + (x - smooth.x) * 0.24, y: smooth.y + (y - smooth.y) * 0.24 } : { x, y }
+  smooth = filterGestureCursor(smooth, { x, y }, precision.value, !!grabbed.value, { x: window.innerWidth, y: window.innerHeight })
   cursor.value = smooth
 
   const target = targetAt(smooth)
@@ -182,13 +200,18 @@ function updateHand(hand: GestureHand | null, timestamp: number, aspect: number)
   const sourceId = grabbed.value
   outline.value = !sourceId && target?.itemId ? target.rect : null
   const move = sourceId && target ? { sourceId, sectionId: target.sectionId, beforeItemId: target.beforeItemId } : null
-  const valid = move && resolveMeasureMove(dragSections, move) !== null
+  // On release, a lagging cursor must not commit to a row the hand has already left.
+  const rawDestination = action === 'release' && precision.value
+    ? document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-gesture-section]') : null
+  const releaseMatches = action !== 'release' || !precision.value || rawDestination === target?.node
+  const valid = move && releaseMatches && resolveMeasureMove(dragSections, move) !== null
   line.value = valid && target
     ? { x: target.rect.left, y: target.after ? target.rect.bottom : target.rect.top, width: target.rect.width }
     : null
   if (action === 'release') {
     grabbed.value = null
     dragSections = []
+    previousDrop = null
     line.value = null
     if (move && valid && dragRevision === props.revision && !blocked()) emit('move', move)
   }
@@ -313,6 +336,7 @@ function escape(event: KeyboardEvent) {
 }
 
 watch(() => [props.revision, props.suspended, props.model], reset, { flush: 'sync' })
+watch(precision, reset, { flush: 'sync' })
 onMounted(() => {
   screen = matchMedia(zone)
   resize()
@@ -339,10 +363,35 @@ onBeforeUnmount(() => {
       :disabled="state === 'off' && !!suspended" @click="state === 'off' ? start() : stop()">
       {{ state === 'off' ? 'Ativar câmera' : 'Desativar câmera' }}
     </button>
-    <video v-show="state === 'ready'" ref="video" class="aspect-[4/3] w-32 -scale-x-100 rounded bg-black object-contain" muted playsinline aria-hidden="true" />
+    <div v-show="state === 'ready'" class="relative overflow-hidden rounded bg-black"
+      :class="expanded ? 'w-full max-w-md' : 'w-32'">
+      <video ref="video" class="block h-auto w-full origin-center" muted playsinline aria-hidden="true"
+        :style="{ transform: 'scale(' + -(expanded ? zoom : 1) + ',' + (expanded ? zoom : 1) + ')' }" />
+      <div v-if="previewBounds" aria-hidden="true" class="pointer-events-none absolute rounded border-2 border-white shadow"
+        :style="{ left: previewBounds.left * 100 + '%', top: previewBounds.top * 100 + '%',
+          width: (previewBounds.right - previewBounds.left) * 100 + '%', height: (previewBounds.bottom - previewBounds.top) * 100 + '%' }" />
+    </div>
+    <div v-if="state === 'ready'" class="flex flex-wrap items-center gap-2">
+      <StudioDsButton variant="secondary" :aria-expanded="expanded" @click="expanded = !expanded">
+        {{ expanded ? 'Recolher câmera' : 'Ampliar câmera' }}
+      </StudioDsButton>
+      <label v-if="expanded" class="inline-flex items-center gap-2">Zoom da prévia
+        <select v-model.number="zoom" class="rounded border border-ds-divider bg-ds-surface px-2 py-1 text-ds-text">
+          <option :value="1">1×</option><option :value="1.5">1,5×</option><option :value="2">2×</option>
+        </select>
+      </label>
+      <label class="inline-flex items-center gap-2">
+        <input v-model="precision" type="checkbox" :disabled="!!grabbed"> Modo Precisão
+      </label>
+    </div>
     <p v-if="suspended" role="status">{{ suspended }}</p>
     <p v-else-if="state === 'starting'" role="status">Aguardando câmera e reconhecimento de mãos…</p>
-    <p v-else-if="state === 'ready'" role="status">{{ grabbed ? 'Medida na pinça. Abra os dedos sobre a linha de destino para soltar.' : scrolling ? 'Rolagem ativa.' : trackingHint || selectionStatus || 'Câmera ativa.' }}</p>
+    <template v-else-if="state === 'ready'">
+      <p role="status">{{ guide }}</p>
+      <p v-if="grabbed || scrolling || selectionStatus" role="status">{{ grabbed
+        ? (line ? 'Destino válido. Abra os dedos para soltar.' : 'Medida capturada. Aponte para um destino válido.')
+        : scrolling ? 'Rolagem ativa.' : selectionStatus }}</p>
+    </template>
     <details><summary>Como usar os gestos</summary>
       <ul class="mt-2 list-disc space-y-1 pl-5">
         <li>Aponte e mantenha o indicador sobre uma medida ou título para selecionar.</li>
