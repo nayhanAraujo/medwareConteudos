@@ -2,7 +2,7 @@
 import { isNormalityInstruction } from '~/utils/studioNormality'
 import type {StudioDraft} from '~/types/studioDraft'
 const props=defineProps<{draft:StudioDraft;normalities?:boolean;disabled?:boolean}>()
-const emit=defineEmits<{normality:[text:string];updated:[draft:StudioDraft];blocked:[block:any];active:[active:boolean];editing:[];choice:[prompt:any]}>()
+const emit=defineEmits<{normality:[text:string];updated:[draft:StudioDraft,applied:boolean];blocked:[block:any];active:[active:boolean];editing:[];choice:[prompt:any]}>()
 const api=useApi()
 const {transcribeAudio}=useVoiceApi()
 const {isSupported,isListening,transcript,start,stop,error:speechError}=useSpeechRecognition()
@@ -14,14 +14,14 @@ async function apply(){
   if(props.normalities && !attempt.value && isNormalityInstruction(transcript.value)){emit('normality', transcript.value.trim());stop();return}
   stop();busy.value=true;applying.value=true;error.value=''
   attempt.value??={commandId:crypto.randomUUID(),expectedRevision:props.draft.revision,transcript:transcript.value.trim()}
-  try{emit('updated',await api.post<StudioDraft>(`/api/voice/rascunhos/${props.draft.id}/utterance`,attempt.value));attempt.value=null;transcript.value='';message.value='Alteração aplicada ao modelo.'}
+  try{emit('updated',await api.post<StudioDraft>(`/api/voice/rascunhos/${props.draft.id}/utterance`,attempt.value),true);attempt.value=null;transcript.value='';message.value=''}
   catch(e){const failure = e as {code?:string;details?:unknown;status?:number}
     if(failure.code==='measure_choice_required' && failure.details){attempt.value=null;emit('choice',failure.details)}
     else if(failure.code==='measure_in_use'){emit('blocked',failure.details);attempt.value=null;message.value='A estrutura foi mantida.'}
     else {if([400,404,409].includes(failure.status ?? 0))attempt.value=null;error.value=e instanceof Error?e.message:'Não foi possível aplicar a fala.'}}
   finally{applying.value=false;busy.value=false}
 }
-async function discard(){if(busy.value)return;busy.value=true;try{emit('updated',await api.get<StudioDraft>(`/api/voice/rascunhos/${props.draft.id}`));attempt.value=null;error.value='';message.value='Estado atual conferido. Você pode gravar novamente.'}catch(e){error.value=e instanceof Error?e.message:'Falha ao conferir o modelo.'}finally{busy.value=false}}
+async function discard(){if(busy.value)return;busy.value=true;try{emit('updated',await api.get<StudioDraft>(`/api/voice/rascunhos/${props.draft.id}`),false);attempt.value=null;error.value='';message.value='Estado atual conferido. Você pode gravar novamente.'}catch(e){error.value=e instanceof Error?e.message:'Falha ao conferir o modelo.'}finally{busy.value=false}}
 async function upload(e:Event){const input=e.target as HTMLInputElement,file=input.files?.[0];input.value='';if(!file||busy.value||attempt.value)return;busy.value=true;try{transcript.value=await transcribeAudio(file,file.name)}catch(e){error.value=e instanceof Error?e.message:'Não foi possível transcrever.'}finally{busy.value=false}}
 onBeforeUnmount(()=>{stop();emit('active',false)})
 defineExpose({stop,hasPending:computed(()=>!!attempt.value||busy.value)})

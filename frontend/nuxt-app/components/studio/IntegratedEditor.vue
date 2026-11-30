@@ -170,6 +170,14 @@ watch(search, value => {
   searchTimer = setTimeout(async () => { try { const matches = await api.get<StudioVariable[]>(`/api/voice/rascunhos/catalogo?term=${encodeURIComponent(value)}`); if (search.value === value) found.value = matches } catch {} }, 250)
 })
 watch(() => draft.value?.revision, () => { proposal.value = null })
+function acceptVoiceUpdate(value: StudioDraft, applied = true) {
+  const before = draft.value
+  if (!before || before.id !== value.id) return
+  accept(value)
+  if (!applied || value.revision <= before.revision || JSON.stringify(value.document) === JSON.stringify(before.document)) return
+  const change = describeVoiceChange(snapshot(before.document), snapshot(value.document))
+  toast(change.message, 'success')
+}
 let observedDraft: string | undefined
 watch(() => draft.value?.document, (current, before) => {
   if (!current || !before || draft.value?.id !== observedDraft) {
@@ -383,12 +391,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
           <button v-if="draft.document.modeloOrigem" class="action" :disabled="busy || !!pending" @click="guarded(importLocalOverrides)">Importar normalidades locais</button>
         </div>
         <label class="mt-3 block text-sm"><input v-model="enableVoice" type="checkbox" :disabled="voiceActive"> Editar este rascunho por voz</label>
-        <StudioRealtimeVoicePanel v-if="enableVoice" :key="draft.id" :draft-id="draft.id" :context="context" @active="voiceActive = $event" @updated="accept($event)" @choice="receiveChoice" @blocked="blocked=$event" />
+        <StudioRealtimeVoicePanel v-if="enableVoice" :key="draft.id" :draft-id="draft.id" :context="context" @active="voiceActive = $event" @updated="acceptVoiceUpdate" @choice="receiveChoice" @blocked="blocked=$event" />
       </StudioDsCard>
       <aside v-if="guided" class="voice-workspace-assistant space-y-4 rounded-xl border border-ds-divider bg-ds-surface-elevated p-3" aria-label="Assistente de voz">
         <StudioGestureControls v-if="gesturesEnabled && !sourceOpen" :key="draft.id" :model="gestureModel" :revision="draft.revision" :suspended="gesturesSuspended" @select="selectByGesture" @move="moveMeasure" />
-        <StudioRealtimeVoicePanel v-if="voiceMode==='continuous'" @normality="requestNormality" ref="voicePanel" :key="draft.id" friendly :draft-id="draft.id" :context="context" :catalog="catalog" :section-name="sectionLabel" :awaiting-choice="!!choices" @active="value => { voiceActive = value; if (value) editing() }" @updated="accept($event)" @choice="receiveChoice" @blocked="blocked=$event" @fallback="switchVoice('steps')" />
-        <StudioDraftVoiceSteps v-else :normalities="normalities" @normality="requestNormality" ref="stepPanel" :key="draft.id" :draft="draft" :disabled="busy || !!pending || !!choices || draft.archived" @choice="receiveChoice" @editing="editing" @updated="accept($event)" @blocked="blocked=$event" @active="voiceActive=$event" />
+        <StudioRealtimeVoicePanel v-if="voiceMode==='continuous'" @normality="requestNormality" ref="voicePanel" :key="draft.id" friendly :draft-id="draft.id" :context="context" :catalog="catalog" :section-name="sectionLabel" :awaiting-choice="!!choices" @active="value => { voiceActive = value; if (value) editing() }" @updated="acceptVoiceUpdate" @choice="receiveChoice" @blocked="blocked=$event" @fallback="switchVoice('steps')" />
+        <StudioDraftVoiceSteps v-else :normalities="normalities" @normality="requestNormality" ref="stepPanel" :key="draft.id" :draft="draft" :disabled="busy || !!pending || !!choices || draft.archived" @choice="receiveChoice" @editing="editing" @updated="acceptVoiceUpdate" @blocked="blocked=$event" @active="voiceActive=$event" />
         <div class="rounded-xl border border-ds-divider p-4 text-sm"><p>Seção selecionada: <strong>{{ sectionLabel||'selecione uma seção no modelo' }}</strong></p><div class="mt-2 flex flex-wrap gap-2"><button class="action" :disabled="busy||!!pending||!!choices" @click="send('undo',{})">Desfazer</button><button class="action" :disabled="busy||!!pending||!!choices" @click="send('redo',{})">Refazer</button></div><p v-if="lastBlocked" role="status" class="mt-2 text-amber-500">{{ lastBlocked }}</p></div>
         <details class="rounded-xl border border-ds-divider p-4 text-sm"><summary>Opções avançadas</summary><p v-if="realtimeAvailable" class="mt-2">Na conversação contínua, as alterações são aplicadas durante a fala. Sugestões ainda exigem sua confirmação.</p><div class="mt-3 space-y-2"><button v-if="realtimeAvailable!==false" class="action" :aria-pressed="voiceMode==='continuous'" @click="switchVoice('continuous')">Conversação contínua</button><button class="action" :aria-pressed="voiceMode==='steps'" @click="switchVoice('steps')">Gravação por etapas</button><label class="block">Nome do modelo<input :value="draft.document.nome" class="field w-full" :disabled="busy||!!pending" @change="send('rename',{name:($event.target as HTMLInputElement).value})"></label><button v-if="!draft.document.importedJson&&draft.document.modeloOrigem" class="action" :disabled="busy||!!pending||problems.length>0" @click="guarded(()=>prepare(true))">Salvar como cópia</button><button class="action" :disabled="voiceActive||busy||!!pending" @click="send(draft!.archived?'unarchive':'archive',{}).then(()=>list(archived))">{{ draft.archived?'Desarquivar':'Arquivar' }}</button><button class="action" :disabled="voiceActive||busy||!!pending" @click="guarded(deleteDraft)">Excluir trabalho e histórico</button></div><slot name="advanced" :disabled="voiceActive || busy || !!pending || !!choices" /></details>
         <section v-if="recent.length && voiceMode !== 'continuous'" class="rounded-xl border border-ds-divider p-3 text-sm" aria-label="Últimas alterações">

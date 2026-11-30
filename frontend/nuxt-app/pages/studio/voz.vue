@@ -164,8 +164,8 @@ const applyTranscript = async (intent: VoiceUtteranceIntent, guided = false) => 
       || result.summary.toLowerCase().includes('não foi possível')
       || result.summary.toLowerCase().includes('nenhuma alteração')
 
-    if (guided && previousModel === result.camposScriptJson && isWarning) {
-      toast(result.summary, 'warning')
+    if (guided && previousModel === result.camposScriptJson) {
+      toast(isWarning ? result.summary : 'Nenhuma alteração foi aplicada ao modelo.', isWarning ? 'warning' : 'info')
       return false
     }
 

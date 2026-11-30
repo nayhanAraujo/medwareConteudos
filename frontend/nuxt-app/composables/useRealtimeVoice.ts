@@ -1,7 +1,8 @@
+import type { CampoScript } from '~/types/voice'
 import { HubConnectionBuilder, HttpTransportType, LogLevel } from '@microsoft/signalr'
 import type { HubConnection } from '@microsoft/signalr'
 
-export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNormality?:(text:string)=>void; draftId?: () => string | null | undefined; onDraft?: (draft: unknown) => void; onChoice?: (choice: unknown) => void; onBlocked?: (block: unknown) => void; summarize?: (name: string, result: any) => string }) {
+export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNormality?:(text:string)=>void; draftId?: () => string | null | undefined; onDraft?: (draft: unknown, applied: boolean) => void; onTemporaryChange?: (before: CampoScript[]) => void; onChoice?: (choice: unknown) => void; onBlocked?: (block: unknown) => void; summarize?: (name: string, result: any) => string }) {
   const config = useRuntimeConfig()
   const auth = useAuthStore()
   const store = useVoiceSessionStore()
@@ -115,19 +116,22 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
     hub.on('SessionReady', e => {
       if (!belongs(e)) return
       connected.value = true; revision.value = e.revision
-      if (e.draft) options?.onDraft?.(e.draft)
+      if (e.draft) options?.onDraft?.(e.draft, false)
       else { store.updateCamposScript(e.camposScriptJson,e.documentHash); store.revision = e.revision }
     })
     hub.on('DraftUpdated', e => {
       if (!belongs(e) || e.revision <= revision.value) return
-      if (e.draft) { revision.value = e.revision; options?.onDraft?.(e.draft); return }
+      if (e.draft) { revision.value = e.revision; options?.onDraft?.(e.draft, true); return }
       const parsed = JSON.parse(e.camposScriptJson)
       if (!Array.isArray(parsed.camposScript)) { error.value = 'Resposta de rascunho inválida.'; void stop(); return }
+      const before = store.camposScript.camposScript
+      const changed = JSON.stringify(before) !== JSON.stringify(parsed.camposScript)
       revision.value = e.revision; store.updateCamposScript(e.camposScriptJson,e.documentHash); proposal.value = null
       store.revision = e.revision
+      if (changed) options?.onTemporaryChange?.(before)
     })
     hub.on('SpeechState', e => { if (belongs(e)) speaking.value = e.speaking })
-    hub.on('ChoiceRequested', e => { if (belongs(e)) { measureNotice.value = ''; if (e.draft) options?.onDraft?.(e.draft); options?.onChoice?.(e) } })
+    hub.on('ChoiceRequested', e => { if (belongs(e)) { measureNotice.value = ''; if (e.draft) options?.onDraft?.(e.draft, false); options?.onChoice?.(e) } })
     hub.on('Transcript', e => { if (belongs(e)) store.addHistory({ at: new Date().toISOString(), transcript: e.text, sttSource: 'server', summary: 'Fala recebida em tempo real' }) })
     hub.on('ToolStarted', e => { if (belongs(e)) {activeTools.add(e.callId);processing.value=true;note(`Aplicando: ${actionName(e.name)}`)} })
     hub.on('ToolCompleted', e => { if (belongs(e)) {activeTools.delete(e.callId);processing.value=activeTools.size>0;if(e.name==='revisar_normalidade' && typeof e.result?.instruction==='string')options?.onNormality?.(e.result.instruction);if(e.name==='buscar_medidas')measureNotice.value=e.result?.status==='measure_not_found'?(e.result.message || 'Não encontrei essa medida no catálogo.'):'';note(options?.summarize?.(e.name,e.result) || e.result?.message || `Concluído: ${actionName(e.name)}`)} })

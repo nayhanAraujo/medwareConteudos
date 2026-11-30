@@ -10,6 +10,7 @@ const code = stripTypeScriptTypes(source.replace(/^import .*$/gm, '').replace('e
 function fixture(options) {
   const events = new Map(), calls = []
   const store = { sessionId: 'draft-1', camposScriptJson: '{"camposScript":[]}',
+    get camposScript() { return JSON.parse(this.camposScriptJson) },
     updateCamposScript(json) { this.camposScriptJson = json }, addHistory() {} }
   const hub = {
     on(name, handler) { events.set(name, handler) }, onclose() {}, async start() {}, async stop() {},
@@ -63,6 +64,17 @@ test('save proposal never confirms itself and is invalidated by a new revision',
   assert.equal(f.client.proposal.value, null)
   await f.client.confirmSave()
   assert.equal(f.calls.filter(c => c.name === 'ConfirmSave').length, 0)
+  await f.client.stop()
+})
+
+test('temporary feedback fires only for an effective model change', async () => {
+  const changes = []
+  const f = fixture({ onTemporaryChange: before => changes.push(before) }); await f.client.start()
+  const update = f.events.get('DraftUpdated')
+  update({ sessionId: 'draft-1', revision: 1, camposScriptJson: '{"camposScript":[]}' })
+  assert.equal(changes.length, 0)
+  update({ sessionId: 'draft-1', revision: 2, camposScriptJson: '{"camposScript":[{"id":1}]}' })
+  assert.deepEqual(changes, [[]])
   await f.client.stop()
 })
 

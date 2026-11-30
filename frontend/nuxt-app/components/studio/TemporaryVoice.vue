@@ -64,7 +64,12 @@ const choiceRequest=ref<{token:string;codVariavel:number;sectionId:string;comman
 const choiceStale=computed(()=>!!choice.value&&choice.value.revision!==store.revision)
 const phase = ref<'edit' | 'review'>('edit')
 const workspaceHeader = ref<{ reset: () => void; focus: () => void } | null>(null)
+const { toast } = useStudioSwal()
 const feedback = useVoiceFeedback()
+function notifyVoiceChange(before: typeof store.camposScript.camposScript) {
+  const change = describeVoiceChange(snapshot(before), snapshot(store.camposScript.camposScript))
+  toast(change.message, 'success')
+}
 const highlights = feedback.highlighted
 const lastChange = feedback.message
 function snapshot(fields: typeof store.camposScript.camposScript): VoiceChangeSection[] {
@@ -202,7 +207,7 @@ defineExpose({locate, receiveChoice})
       </section>
       <aside class="voice-workspace-assistant space-y-4 rounded-xl border border-ds-divider bg-ds-surface-elevated p-3" aria-label="Assistente de voz">
         <StudioGestureControls v-if="gesturesEnabled && !sourceOpen" :key="store.sessionId" :model="gestureModel" :revision="store.camposScriptJson" :suspended="gesturesSuspended" @select="gestureSelection = $event" @move="moveMeasure" />
-        <StudioRealtimeVoicePanel v-if="mode === 'continuous'" :key="store.sessionId" ref="pane" @normality="requestNormality" friendly :awaiting-choice="!!choice"
+        <StudioRealtimeVoicePanel v-if="mode === 'continuous'" :key="store.sessionId" ref="pane" @temporary-change="notifyVoiceChange" @normality="requestNormality" friendly :awaiting-choice="!!choice"
           @choice="receiveChoice" @active="value => { active = value; if (value) editing() }" @blocked="emit('blocked', $event)" @fallback="switchMode('steps')" />
         <StudioDsCard v-else title="Assistente de voz">
           <StudioVoiceStepControls :model-value="transcript" :listening="listening" :supported="speechSupported" :busy="busy" :applying="applying"

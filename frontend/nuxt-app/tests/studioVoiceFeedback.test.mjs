@@ -24,6 +24,13 @@ test('an identical document from polling does not imply an added item',()=>{
   const value=[section('a','Paciente',['Peso'])]
   assert.deepEqual(describe(value,value).ids,[])
 })
+test('moving a section between columns names that section in the feedback',()=>{
+  const before = [{...section('right','CÂMARAS DIREITAS',['Peso']),column:1}]
+  const after = [{...before[0],column:2}]
+  assert.deepEqual(describe(before,after), {
+    ids:['right'], message:'Seção CÂMARAS DIREITAS atualizada.'
+  })
+})
 test('feedback highlight expires and a newer change replaces the previous timer',async()=>{
   const src=await readFile(new URL('../composables/useVoiceFeedback.ts',import.meta.url),'utf8')
   let next=0,cleanup

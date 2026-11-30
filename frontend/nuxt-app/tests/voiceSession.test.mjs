@@ -22,7 +22,7 @@ function harness({ response, exportFails = false, applyFails = false, applyError
     addHistory(entry) { this.transcriptHistory.push(entry) }
   }
   const dependencies = {
-    computed, ref, definePageMeta() {}, onMounted() {}, onUnmounted() {}, nextTick: async () => {},
+    computed, ref, provide() {}, definePageMeta() {}, onMounted() {}, onUnmounted() {}, nextTick: async () => {},
     useRuntimeConfig: () => ({ public: { studioGestures: false } }),
     useVoiceSessionStore: () => store,
     useConversionStore: () => ({ setCurrent() {} }),
