@@ -192,8 +192,8 @@ public sealed class StudioDraftService(IFirebirdConnectionFactory db, FormulasMo
     public async Task<object> Validate(string id, int owner, CancellationToken ct)
     {
         var draft = await Get(id, owner, ct);
-        if (draft.Document.ImportedJson is not null) return new { revision = draft.Revision, metadataHash = Hash(draft.Document), problems = StudioDocumentEditor.Validate(draft.Document, []), dependencies = StudioDependencyGuard.Graph(draft.Document,[]) };
         var catalog = await models.ListVariaveisAsync(ct);
+        if (draft.Document.ImportedJson is not null) return new { revision = draft.Revision, metadataHash = Hash(catalog), problems = StudioDocumentEditor.Validate(draft.Document, []), dependencies = StudioDependencyGuard.Graph(draft.Document,[]) };
         return new { revision = draft.Revision, metadataHash = Hash(catalog), problems = StudioDocumentEditor.Validate(draft.Document, catalog), dependencies = StudioDependencyGuard.Graph(draft.Document,catalog) };
     }
     public async Task<(GeneratedModel File, long Revision, string MetadataHash)> Export(string id, int owner, long revision, string format, CancellationToken ct)
