@@ -46,9 +46,8 @@ public sealed class AssistantFirebirdOptions
             Password = Password,
             Charset = Charset,
             Dialect = 3,
-            // No provider Firebird .NET, Embedded seleciona a implementação
-            // nativa quando ClientLibrary é informada. DataSource/Port continuam
-            // determinando a conexão remota feita pelo fbclient.dll.
+            // Embedded seleciona a implementação nativa. Com caminho local,
+            // a DLL pode abrir o arquivo diretamente pelo engine embarcado.
             ServerType = string.IsNullOrWhiteSpace(ClientLibrary)
                 ? FirebirdSql.Data.FirebirdClient.FbServerType.Default
                 : FirebirdSql.Data.FirebirdClient.FbServerType.Embedded

@@ -31,12 +31,13 @@ pelo Firebird de origem. A conta precisa de leitura em `FRASE` e em
 nenhuma entrada com o identificador `clinicas` estiver configurada.
 
 Para uma origem que precise da biblioteca nativa do Firebird, adicione
-`ClientLibrary` à configuração dessa origem. A API usa o driver Firebird
-ODBC somente nessa conexão e abre a origem em modo de leitura via TCP.
-Instale no host da API o driver ODBC Firebird com a mesma arquitetura do
-processo da API e da DLL. Use em `DriverOdbc` o nome registrado no
-administrador de ODBC. O exemplo usa o nome do driver 2.x. Para o driver
-3.x, use `Firebird ODBC Driver`.
+`ClientLibrary` à configuração dessa origem. A API carrega a DLL diretamente
+pelo provider Firebird .NET, no mesmo modo nativo usado pelo Assistente.
+A transação de leitura da origem é explicitamente somente leitura.
+Use um banco com caminho absoluto no host da API e uma instalação Firebird
+com engine, plugins e DLL compatíveis com a arquitetura do processo.
+A identidade do pool IIS precisa acessar o arquivo e os diretórios
+necessários ao engine, inclusive os arquivos de lock.
 
 ```json
 {
@@ -49,8 +50,7 @@ administrador de ODBC. O exemplo usa o nome do driver 2.x. Para o driver
         "Nome": "LAUDOSUXMEDWARE",
         "Tipo": "Clinicas",
         "Conexao": "ClinicasFrases",
-        "ClientLibrary": "C:\\Program Files\\Firebird\\Firebird_4_0\\fbclient.dll",
-        "DriverOdbc": "Firebird/InterBase(r) driver"
+        "ClientLibrary": "C:\\Program Files\\Firebird\\Firebird_4_0\\fbclient.dll"
       }
     }
   }
@@ -58,9 +58,14 @@ administrador de ODBC. O exemplo usa o nome do driver 2.x. Para o driver
 ```
 
 O driver gerenciado da API suporta conexões TCP com Firebird 4 e 5.
-A configuração nativa acima é opcional por origem e atende à necessidade
-de negociar os métodos de autenticação pelo cliente nativo. O banco de
-destino continua usando a configuração `Firebird`.
+A configuração nativa acima é opcional por origem. Nesse modo, o provider
+passa o caminho local para a DLL, que pode abrir o arquivo diretamente
+pelo engine embarcado. `Port=3050` permanece na configuração por compatibilidade,
+mas uma abertura embarcada usa o acesso ao arquivo e dispensa autenticação
+TCP. O banco de destino usa a configuração `Firebird`.
+
+Para atualizar uma configuração da versão anterior do importador, remova
+`DriverOdbc` da origem. A leitura nativa usa somente `ClientLibrary`.
 
 Em `/conteudos/banco-de-frases`, clique em **Importar de outro banco**,
 escolha a origem e clique em **Conferir prévia**. A prévia mostra os
