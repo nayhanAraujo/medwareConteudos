@@ -1,4 +1,6 @@
 using System.Data;
+using System.Data.Common;
+using System.Data.Odbc;
 using System.Globalization;
 using System.Numerics;
 using System.Security.Cryptography;
@@ -26,7 +28,7 @@ public sealed class ImportacaoBancoFrases(
     public sealed record GrupoPrevia(int Id, string Nome, bool Novo, int Frases, IReadOnlyList<FrasePrevia> Novas);
     public sealed record Previa(Resultado Resumo, IReadOnlyList<GrupoPrevia> Grupos, int Rtf, string Identificador);
 
-    private sealed record OrigemConfigurada(OrigemDisponivel Dados, string Conexao);
+    private sealed record OrigemConfigurada(OrigemDisponivel Dados, string Conexao, string? ClientLibrary = null, string? DriverOdbc = null);
     private const string Clinicas = "Clinicas";
     private const string Referencias = "Referencias";
     private const string OrigemClinicasLegada = "clinicas";
@@ -64,7 +66,8 @@ public sealed class ImportacaoBancoFrases(
 
             temClinicas |= string.Equals(item.Key, OrigemClinicasLegada, StringComparison.OrdinalIgnoreCase);
             var nome = item["Nome"]?.Trim();
-            yield return new(new(item.Key, string.IsNullOrEmpty(nome) ? item.Key : nome, tipo), conexao);
+            yield return new(new(item.Key, string.IsNullOrEmpty(nome) ? item.Key : nome, tipo), conexao,
+                item["ClientLibrary"]?.Trim(), item["DriverOdbc"]?.Trim());
         }
 
         var legada = configuration.GetConnectionString("ClinicasFrases");
@@ -72,15 +75,46 @@ public sealed class ImportacaoBancoFrases(
             yield return new(new(OrigemClinicasLegada, "CLINICAS.FDB", Clinicas), legada);
     }
 
+    private static DbConnection CriarConexaoOrigem(OrigemConfigurada fonte)
+    {
+        var options = new FbConnectionStringBuilder(fonte.Conexao) { Charset = "UTF8" };
+        if (string.IsNullOrWhiteSpace(fonte.ClientLibrary))
+            return new FbConnection(options.ToString());
+
+        if (!Path.IsPathFullyQualified(fonte.ClientLibrary) || !File.Exists(fonte.ClientLibrary))
+            throw new ConteudosImpressosException("Configure o caminho absoluto de uma biblioteca cliente Firebird acessível pela API.", 503);
+        if (string.IsNullOrWhiteSpace(options.DataSource) || string.IsNullOrWhiteSpace(options.Database) || options.Port is < 1 or > 65535)
+            throw new ConteudosImpressosException("A origem nativa precisa de servidor, porta TCP e banco configurados.", 503);
+        if (string.IsNullOrWhiteSpace(options.UserID) || string.IsNullOrEmpty(options.Password))
+            throw new ConteudosImpressosException("Configure o usuário e a senha da origem nativa Firebird.", 503);
+
+        var host = options.DataSource;
+        if (host.Contains(':') && !host.StartsWith('[')) host = $"[{host}]";
+        var odbc = new OdbcConnectionStringBuilder
+        {
+            Driver = string.IsNullOrWhiteSpace(fonte.DriverOdbc) ? "Firebird/InterBase(r) driver" : fonte.DriverOdbc,
+            ["DBNAME"] = $"inet://{host}:{options.Port}/{options.Database}",
+            ["CLIENT"] = fonte.ClientLibrary,
+            ["UID"] = options.UserID,
+            ["PWD"] = options.Password,
+            ["ROLE"] = options.Role,
+            ["CHARSET"] = options.Charset,
+            ["DIALECT"] = options.Dialect,
+            ["READONLY"] = "Y"
+        };
+        return new OdbcConnection(odbc.ConnectionString);
+    }
+
     private async Task<Previa> ProcessarAsync(string origemId, bool gravar, string? previaEsperada, CancellationToken ct)
     {
         var fonte = OrigensConfiguradas().SingleOrDefault(o => string.Equals(o.Dados.Id, origemId, StringComparison.OrdinalIgnoreCase))
             ?? throw new ConteudosImpressosException("A origem selecionada não está configurada na API.", 404);
-        var options = new FbConnectionStringBuilder(fonte.Conexao) { Charset = "UTF8" };
-        await using var origem = new FbConnection(options.ToString());
+        await using var origem = CriarConexaoOrigem(fonte);
         await origem.OpenAsync(ct);
-        await using var leitura = await origem.BeginTransactionAsync(
-            new FbTransactionOptions { TransactionBehavior = FbTransactionBehavior.Read | FbTransactionBehavior.Concurrency | FbTransactionBehavior.Wait }, ct);
+        await using var leitura = origem is FbConnection firebird
+            ? await firebird.BeginTransactionAsync(
+                new FbTransactionOptions { TransactionBehavior = FbTransactionBehavior.Read | FbTransactionBehavior.Concurrency | FbTransactionBehavior.Wait }, ct)
+            : await origem.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
         var esquemaClinicas = fonte.Dados.Tipo == Clinicas;
         var grupos = (await origem.QueryAsync<Grupo>(new CommandDefinition(
             esquemaClinicas
@@ -343,7 +377,12 @@ public sealed class ImportacaoBancoFrasesController(ImportacaoBancoFrases import
         {
             return StatusCode(ex.StatusCode, ApiResponse.Fail("Importação de frases", ex.Message));
         }
-        catch (FbException ex)
+        catch (OdbcException ex) when (ex.Errors.Cast<OdbcError>().Any(e => e.SQLState is "IM002" or "IM003" or "IM014"))
+        {
+            logger.LogWarning(ex, "O driver ODBC da origem Firebird não está disponível.");
+            return StatusCode(503, ApiResponse.Fail("Importação de frases", "O driver Firebird ODBC configurado não pôde ser carregado no host da API. Confira o nome registrado e a arquitetura."));
+        }
+        catch (DbException ex) when (ex is FbException or OdbcException)
         {
             logger.LogWarning(ex, "Falha na importação do banco de frases.");
             return UnprocessableEntity(ApiResponse.Fail("Importação de frases", "O Firebird não concluiu a operação. Confira a conexão, a compatibilidade dos dados e tente novamente."));

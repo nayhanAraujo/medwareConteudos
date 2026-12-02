@@ -30,6 +30,38 @@ pelo Firebird de origem. A conta precisa de leitura em `FRASE` e em
 `ConnectionStrings:ClinicasFrases` aparece como `CLINICAS.FDB` quando
 nenhuma entrada com o identificador `clinicas` estiver configurada.
 
+Para uma origem que precise da biblioteca nativa do Firebird, adicione
+`ClientLibrary` à configuração dessa origem. A API usa o driver Firebird
+ODBC somente nessa conexão e abre a origem em modo de leitura via TCP.
+Instale no host da API o driver ODBC Firebird com a mesma arquitetura do
+processo da API e da DLL. Use em `DriverOdbc` o nome registrado no
+administrador de ODBC. O exemplo usa o nome do driver 2.x. Para o driver
+3.x, use `Firebird ODBC Driver`.
+
+```json
+{
+  "ConnectionStrings": {
+    "ClinicasFrases": "DataSource=127.0.0.1;Port=3050;Database=C:\\MdwConteudo\\conteudo\\bd\\LAUDOSUXMEDWARE.FDB;User ID=USUARIO;Password=SUA_SENHA;Charset=UTF8"
+  },
+  "ImportacaoBancoFrases": {
+    "Origens": {
+      "clinicas": {
+        "Nome": "LAUDOSUXMEDWARE",
+        "Tipo": "Clinicas",
+        "Conexao": "ClinicasFrases",
+        "ClientLibrary": "C:\\Program Files\\Firebird\\Firebird_4_0\\fbclient.dll",
+        "DriverOdbc": "Firebird/InterBase(r) driver"
+      }
+    }
+  }
+}
+```
+
+O driver gerenciado da API suporta conexões TCP com Firebird 4 e 5.
+A configuração nativa acima é opcional por origem e atende à necessidade
+de negociar os métodos de autenticação pelo cliente nativo. O banco de
+destino continua usando a configuração `Firebird`.
+
 Em `/conteudos/banco-de-frases`, clique em **Importar de outro banco**,
 escolha a origem e clique em **Conferir prévia**. A prévia mostra os
 grupos e os códigos e títulos das frases a incluir no banco de Referências
