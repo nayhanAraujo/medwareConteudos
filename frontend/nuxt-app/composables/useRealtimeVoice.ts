@@ -1,8 +1,12 @@
 import type { CampoScript } from '~/types/voice'
+import type { PorcupineWorker } from '@picovoice/porcupine-web'
+import { bufferWakeFrame, wakePcm16 } from '~/utils/studioWakeAudio'
 import { HubConnectionBuilder, HttpTransportType, LogLevel } from '@microsoft/signalr'
 import type { HubConnection } from '@microsoft/signalr'
 
-export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNormality?:(text:string)=>void; draftId?: () => string | null | undefined; onDraft?: (draft: unknown, applied: boolean) => void; onTemporaryChange?: (before: CampoScript[]) => void; onChoice?: (choice: unknown) => void; onBlocked?: (block: unknown) => void; summarize?: (name: string, result: any) => string }) {
+type VoiceSelection = { revision: number; sectionId: string | null; itemId: string | null }
+
+export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNormality?:(text:string)=>void; draftId?: () => string | null | undefined; onDraft?: (draft: unknown, applied: boolean) => void; onTemporaryChange?: (before: CampoScript[]) => void; onChoice?: (choice: unknown) => void; onBlocked?: (block: unknown) => void; summarize?: (name: string, result: any) => string; selection?: () => VoiceSelection | undefined; audioSuspended?: () => boolean; wakeBlocked?: () => boolean }) {
   const config = useRuntimeConfig()
   const auth = useAuthStore()
   const store = useVoiceSessionStore()
@@ -14,6 +18,21 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
   const measureNotice = ref('')
   const speaking = ref(false)
   const processing = ref(false)
+  const turnPending = ref(false)
+  const wakeAvailable = String(config.public.studioWakeEnabled) === 'true' && !!(
+    config.public.studioWakeAccessKey && config.public.studioWakeKeyword && config.public.studioWakeModel)
+  const wakeState = ref<'off' | 'initializing' | 'waiting' | 'command' | 'processing'>('off')
+  let detector: PorcupineWorker | null = null
+  let detectorGeneration = 0
+  let detectorSamples: number[] = []
+  let wakeBuffer: ArrayBuffer[] = []
+  let wakeQueue: ArrayBuffer[] = []
+  let wakeTimer: ReturnType<typeof setTimeout> | undefined
+  let wakePump: ReturnType<typeof setTimeout> | undefined
+  let wakeStarted = false
+  let wakeOnly = false
+  let wakeDraining = false
+  let wakeDeadline = 0
   const activeTools = new Set<string>()
   const revision = ref(0)
   const activity = ref<string[]>([])
@@ -50,6 +69,89 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
     uploads.add(pending)
   }
 
+  function waiting() {
+    clearTimeout(wakeTimer)
+    clearTimeout(wakePump)
+    wakeStarted = false
+    wakeOnly = false
+    wakeDeadline = 0
+    wakeDraining = false
+    wakeQueue = []
+    wakeBuffer = []
+    detectorSamples = []
+    if (detector) wakeState.value = 'waiting'
+    const selection = options?.selection?.()
+    if (detector && selection) void setContext(selection).catch(() => {})
+  }
+
+  function disableWake() {
+    detectorGeneration++
+    detector?.terminate()
+    detector = null
+    waiting()
+    wakeState.value = 'off'
+  }
+
+  function drainWakeQueue() {
+    if (wakeState.value !== 'command') return
+    while (wakeQueue.length && inFlight < 8) audio(wakeQueue.shift()!)
+    if (wakeQueue.length) wakePump = setTimeout(drainWakeQueue, 12)
+    else wakeDraining = false
+  }
+
+  async function wakeDetected() {
+    if (wakeState.value !== 'waiting' || !connected.value || options?.wakeBlocked?.() || options?.audioSuspended?.() ||
+      proposal.value || turnPending.value || processing.value) return
+    wakeQueue = wakeBuffer.splice(0)
+    wakeState.value = 'command'
+    wakeDeadline = Date.now() + 5000
+    wakeDraining = true
+    const generation = detectorGeneration
+    try {
+      const selection = options?.selection?.()
+      if (selection) await connection?.invoke('SetContext', selection)
+      if (generation !== detectorGeneration || wakeState.value !== 'command') return
+      drainWakeQueue()
+      wakeTimer = setTimeout(() => {
+        if (!wakeStarted) waiting()
+      }, Math.max(0, wakeDeadline - Date.now()))
+    } catch {
+      waiting()
+      error.value = 'O alvo mudou. Selecione novamente e diga MedJarvis.'
+    }
+  }
+
+  function captureFrame(frame: ArrayBuffer) {
+    if (options?.audioSuspended?.()) {
+      wakeBuffer = []
+      detectorSamples = []
+      return
+    }
+    if (wakeState.value === 'off') { audio(frame); return }
+    if (wakeState.value === 'command') {
+      if (wakeDraining) {
+        if (wakeQueue.length >= 75) { error.value = 'O envio da instrução atrasou.'; void stop(); return }
+        wakeQueue.push(frame)
+      } else audio(frame)
+      return
+    }
+    if (wakeState.value === 'processing') {
+      if (Date.now() < wakeDeadline) bufferWakeFrame(wakeBuffer, frame)
+      return
+    }
+    if (wakeState.value !== 'waiting' || !detector) return
+    if (options?.wakeBlocked?.() || proposal.value) {
+      wakeBuffer = []
+      detectorSamples = []
+      return
+    }
+    bufferWakeFrame(wakeBuffer, frame)
+    detectorSamples.push(...wakePcm16(frame))
+    while (detectorSamples.length >= detector.frameLength) {
+      detector.process(Int16Array.from(detectorSamples.splice(0, detector.frameLength)))
+    }
+  }
+
   async function releaseMicrophone() {
     listening.value = false
     node?.disconnect(); muted?.disconnect()
@@ -70,7 +172,7 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
       if (disposed || !connected.value || !context) { await releaseMicrophone(); return }
       await context.resume()
       node = new AudioWorkletNode(context, 'studio-realtime-pcm')
-      node.port.onmessage = e => { if (e.data instanceof ArrayBuffer) audio(e.data) }
+      node.port.onmessage = e => { if (e.data instanceof ArrayBuffer) captureFrame(e.data) }
       muted = context.createGain(); muted.gain.value = 0
       context.createMediaStreamSource(stream).connect(node).connect(muted).connect(context.destination)
       listening.value = true
@@ -81,6 +183,7 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
   }
 
   async function pause() {
+    if (wakeState.value !== 'off') { await stop(); return }
     if (!listening.value || !node || pausing) return
     pausing = true
     const worklet = node
@@ -102,7 +205,7 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
     pausing = false
   }
 
-  async function start(modeloId: number | null = null) {
+  async function start(modeloId: number | null = null, openMicrophone = true) {
     if (starting.value || connected.value || (!store.sessionId && !options?.draftId?.())) return
     starting.value = true; error.value = ''; measureNotice.value = ''; activity.value = []; proposal.value = null
     activeTools.clear();processing.value=false
@@ -130,11 +233,42 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
       store.revision = e.revision
       if (changed) options?.onTemporaryChange?.(before)
     })
-    hub.on('SpeechState', e => { if (belongs(e)) speaking.value = e.speaking })
-    hub.on('ChoiceRequested', e => { if (belongs(e)) { measureNotice.value = ''; if (e.draft) options?.onDraft?.(e.draft, false); options?.onChoice?.(e) } })
-    hub.on('Transcript', e => { if (belongs(e)) store.addHistory({ at: new Date().toISOString(), transcript: e.text, sttSource: 'server', summary: 'Fala recebida em tempo real' }) })
+    hub.on('SpeechState', e => {
+      if (!belongs(e)) return
+      speaking.value = e.speaking
+      if (e.speaking) turnPending.value = true
+      if (wakeState.value !== 'command') return
+      if (e.speaking) wakeStarted = true
+      else if (wakeStarted) {
+        clearTimeout(wakePump)
+        wakeQueue = []
+        wakeDraining = false
+        wakeState.value = 'processing'
+      }
+    })
+    hub.on('TurnSettled', e => {
+      if (!belongs(e)) return
+      if (!speaking.value) turnPending.value = false
+      if (wakeState.value !== 'processing') return
+      if (wakeOnly && Date.now() < wakeDeadline) {
+        wakeOnly = false
+        wakeStarted = false
+        wakeState.value = 'command'
+        wakeQueue = wakeBuffer.splice(0)
+        wakeDraining = true
+        drainWakeQueue()
+        clearTimeout(wakeTimer)
+        wakeTimer = setTimeout(() => { if (!wakeStarted) waiting() }, Math.max(0, wakeDeadline - Date.now()))
+      } else waiting()
+    })
+    hub.on('ChoiceRequested', e => { if (belongs(e)) { turnPending.value = false; measureNotice.value = ''; if (e.draft) options?.onDraft?.(e.draft, false); options?.onChoice?.(e); if (detector) waiting() } })
+    hub.on('Transcript', e => {
+      if (!belongs(e)) return
+      if (detector) wakeOnly = /^med\s*jarvis[\s.!?,]*$/iu.test(e.text.trim())
+      store.addHistory({ at: new Date().toISOString(), transcript: e.text, sttSource: 'server', summary: 'Fala recebida em tempo real' })
+    })
     hub.on('ToolStarted', e => { if (belongs(e)) {activeTools.add(e.callId);processing.value=true;note(`Aplicando: ${actionName(e.name)}`)} })
-    hub.on('ToolCompleted', e => { if (belongs(e)) {activeTools.delete(e.callId);processing.value=activeTools.size>0;if(e.name==='revisar_normalidade' && typeof e.result?.instruction==='string')options?.onNormality?.(e.result.instruction);if(e.name==='buscar_medidas')measureNotice.value=e.result?.status==='measure_not_found'?(e.result.message || 'Não encontrei essa medida no catálogo.'):'';note(options?.summarize?.(e.name,e.result) || e.result?.message || `Concluído: ${actionName(e.name)}`)} })
+    hub.on('ToolCompleted', e => { if (belongs(e)) {activeTools.delete(e.callId);processing.value=activeTools.size>0;if(e.result?.status==='awaiting_user_choice'){turnPending.value=false;if(detector)waiting()}if(e.name==='revisar_normalidade' && typeof e.result?.instruction==='string')options?.onNormality?.(e.result.instruction);if(e.name==='buscar_medidas')measureNotice.value=e.result?.status==='measure_not_found'?(e.result.message || 'Não encontrei essa medida no catálogo.'):'';note(options?.summarize?.(e.name,e.result) || e.result?.message || `Concluído: ${actionName(e.name)}`)} })
     hub.on('ToolFailed', e => { if (belongs(e)) {activeTools.delete(e.callId);processing.value=activeTools.size>0;if(e.result?.code==='measure_in_use')options?.onBlocked?.(e.result.details);note(e.result?.message || 'Não foi possível aplicar a ação; o rascunho foi preservado.')} })
     hub.on('SaveProposed', e => { if (belongs(e) && e.revision === revision.value) proposal.value = e })
     hub.on('SaveCompleted', e => { if (belongs(e)) { saving.value = false; proposal.value = null; note('Modelo salvo no banco.') } })
@@ -143,6 +277,8 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
     hub.onclose(() => {
       if (connection !== hub) return
       connection = null; connected.value = false; speaking.value = false; proposal.value = null; saving.value = false
+      turnPending.value = false
+      disableWake()
       activeTools.clear();processing.value=false
       error.value ||= 'Conexão encerrada. Seu rascunho foi preservado; conecte novamente para continuar.'
       void releaseMicrophone()
@@ -151,12 +287,45 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
       await hub.start()
       if (disposed) { await hub.stop(); return }
       await hub.invoke('StartSession', { sessionId, modeloId, rascunhoId: options?.draftId?.() || null, interactiveChoices: options?.interactiveChoices === true })
+      if (connection !== hub || disposed) return
       if (!connected.value) throw new Error('A sessão não confirmou sua configuração.')
-      await listen()
+      const selection = options?.selection?.()
+      if (selection) await setContext(selection)
+      if (openMicrophone) await listen()
     } catch (e) {
       error.value = e instanceof Error ? e.message : 'Não foi possível conectar ao agente.'
       await stop()
     } finally { starting.value = false }
+  }
+
+  async function enableWake(modeloId: number | null = null) {
+    if (!wakeAvailable || wakeState.value !== 'off' || connected.value || starting.value) return
+    wakeState.value = 'initializing'
+    const generation = ++detectorGeneration
+    try {
+      const { PorcupineWorker } = await import('@picovoice/porcupine-web')
+      const ready = await PorcupineWorker.create(config.public.studioWakeAccessKey,
+        { label:'MedJarvis', publicPath:config.public.studioWakeKeyword },
+        () => { if (generation === detectorGeneration) void wakeDetected() },
+        { publicPath:config.public.studioWakeModel },
+        { processErrorCallback: () => {
+          if (generation !== detectorGeneration) return
+          error.value = 'A detecção de MedJarvis falhou. Use a ativação manual.'
+          void stop()
+        } })
+      if (generation !== detectorGeneration) { ready.terminate(); return }
+      detector = ready
+      if (ready.sampleRate !== 16000 || ready.frameLength < 1) throw new Error('Formato do detector incompatível.')
+      await start(modeloId, false)
+      if (!connected.value || generation !== detectorGeneration) return
+      waiting()
+      await listen()
+      if (!listening.value) await stop()
+    } catch {
+      if (generation !== detectorGeneration) return
+      error.value = 'Não foi possível ativar MedJarvis. Use a ativação manual.'
+      await stop()
+    }
   }
 
   async function confirmSave() {
@@ -166,18 +335,25 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
     try { await connection.invoke('ConfirmSave', { sessionId, proposalId: value.proposalId, revision: value.revision }) }
     catch (e) { saving.value = false; error.value = e instanceof Error ? e.message : 'Falha ao confirmar salvamento.' }
   }
-  async function setContext(value: { revision: number; sectionId: string | null; itemId: string | null }) {
-    if (connected.value && connection && options?.draftId?.()) await connection.invoke('SetContext', value)
+  async function setContext(value: VoiceSelection) {
+    if (wakeState.value === 'command' || wakeState.value === 'processing') return
+    if (connected.value && connection) await connection.invoke('SetContext', value)
   }
 
   async function stop() {
+    disableWake()
     const hub = connection
     connection = null; connected.value = false; proposal.value = null; speaking.value = false; saving.value = false
+    turnPending.value = false
     activeTools.clear();processing.value=false
     await releaseMicrophone()
     // No reconnect/replay: losing this connection cancels unfinished operations on the server.
     if (hub) { try { if(hub.state === 'Connected') await hub.invoke('StopSession') } catch { /* Disconnected sessions are also stopped server-side. */ } finally { await hub.stop() } }
   }
-  onBeforeUnmount(() => { disposed = true; void stop() })
-  return { connected, listening, starting, saving, speaking, processing, error, measureNotice, activity, proposal, revision, start, pause, listen, stop, confirmSave, setContext }
+  function onVisibilityChange() {
+    if (document.hidden && wakeState.value !== 'off') void stop()
+  }
+  onMounted(() => document.addEventListener('visibilitychange', onVisibilityChange))
+  onBeforeUnmount(() => { disposed = true; document.removeEventListener('visibilitychange', onVisibilityChange); void stop() })
+  return { connected, listening, starting, saving, speaking, processing, turnPending, error, measureNotice, activity, proposal, revision, start, pause, listen, stop, confirmSave, setContext, wakeAvailable, wakeState, enableWake }
 }

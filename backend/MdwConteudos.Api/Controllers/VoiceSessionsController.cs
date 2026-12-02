@@ -165,6 +165,16 @@ public class VoiceSessionsController : ControllerBase
         {
             var intent = ResolveUtteranceIntent(request.Intent, session);
             var initialRevision = session.ImportedRevision;
+            var instruction = request.Transcript.Trim();
+            if (request.InteractiveChoices)
+            {
+                var sourceIds = session.ImportedDocumentJson is not null;
+                var document = sourceIds ? ImportedVoiceEditor.Document(session) : StudioVoiceSelection.FromFields(session.CamposScriptJson);
+                var selection = request.Selection is { } input
+                    ? StudioVoiceSelection.Validate(document, new(input.Revision, input.SectionId, input.ItemId), initialRevision, sourceIds)
+                    : null;
+                instruction = StudioVoiceSelection.Instruction(instruction, document, selection);
+            }
             ConversorHtml.Application.Interfaces.VoiceApplyResult result;
             if (session.ImportedDocumentJson is not null)
             {
@@ -172,7 +182,7 @@ public class VoiceSessionsController : ControllerBase
                 var catalog = await models.ListVariaveisAsync(cancellationToken);
                 var revision = session.ImportedRevision;
                 var plan = await _voiceService.PlanStructureAsync(MdwConteudos.Api.Modules.StudioDrafts.ImportedVoiceEditor.Document(session),
-                    catalog.Select(v => new { v.CodVariavel, v.Nome, v.Sigla, v.Unidade, v.Grupo }), request.Transcript.Trim(), cancellationToken);
+                    catalog.Select(v => new { v.CodVariavel, v.Nome, v.Sigla, v.Unidade, v.Grupo }), instruction, cancellationToken);
                 if (plan.MeasureQuery is { } query)
                 {
                     if (!request.InteractiveChoices) return Conflict(new { message = "A medida precisa de confirmação. Repita com o nome completo ou use a edição guiada." });
@@ -188,7 +198,7 @@ public class VoiceSessionsController : ControllerBase
                     var document = System.Text.Json.Nodes.JsonNode.Parse(session.CamposScriptJson)!;
                     var catalog = await HttpContext.RequestServices.GetRequiredService<IFormulasModelosService>().ListVariaveisAsync(cancellationToken);
                     var plan = await _voiceService.PlanStructureAsync(document, catalog.Select(v => new { v.CodVariavel, v.Nome, v.Sigla, v.Unidade, v.Grupo }),
-                        request.Transcript.Trim(), cancellationToken);
+                        instruction, cancellationToken);
                     if (plan.MeasureQuery is { } query)
                     {
                         var sections = document["camposScript"]!.AsArray().OfType<System.Text.Json.Nodes.JsonObject>()
@@ -198,7 +208,7 @@ public class VoiceSessionsController : ControllerBase
                             id.ToString(), int.Parse(session.OwnerUserId), initialRevision, catalog, sections));
                     }
                 }
-                result = await _voiceService.ApplyUtteranceAsync(session, request.Transcript.Trim(), intent, cancellationToken);
+                result = await _voiceService.ApplyUtteranceAsync(session, instruction, intent, cancellationToken);
             }
             if (session.ImportedDocumentJson is null)
             {

@@ -7,6 +7,7 @@ const props = defineProps<{
   model: HTMLElement | null
   revision: string | number | null
   suspended?: string
+  pinchSuspended?: boolean
 }>()
 const emit = defineEmits<{ move: [move: MeasureMove]; select: [selection: GestureSelection] }>()
 const base = useRuntimeConfig().app.baseURL
@@ -191,7 +192,7 @@ function updateHand(hand: GestureHand | null, timestamp: number, aspect: number)
   cursor.value = smooth
 
   const target = targetAt(smooth)
-  if (action === 'grab' && target?.itemId) {
+  if (action === 'grab' && target?.itemId && !props.pinchSuspended) {
     grabbed.value = target.itemId
     dragRevision = props.revision
     dragSections = measureOrder()
@@ -335,7 +336,7 @@ function escape(event: KeyboardEvent) {
   if (event.key === 'Escape') reset()
 }
 
-watch(() => [props.revision, props.suspended, props.model], reset, { flush: 'sync' })
+watch(() => [props.revision, props.suspended, props.pinchSuspended, props.model], reset, { flush: 'sync' })
 watch(precision, reset, { flush: 'sync' })
 onMounted(() => {
   screen = matchMedia(zone)

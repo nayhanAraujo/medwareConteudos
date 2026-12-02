@@ -84,7 +84,7 @@ public sealed class RealtimeVoiceManager(
     public Task SetContextAsync(string connection, RealtimeSelection selection)
     {
         if (!_connections.TryGetValue(connection, out var session)) throw new HubException("Sessão encerrada.");
-        session.SetContext(selection); return Task.CompletedTask;
+        return session.SetContext(selection);
     }
 
     public Task ConfirmAsync(string connection, ClaimsPrincipal user, RealtimeConfirmation request)

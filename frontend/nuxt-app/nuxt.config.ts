@@ -46,6 +46,10 @@ export default defineNuxtConfig({
       apiBase: process.env.NUXT_PUBLIC_API_BASE || '/api-dotnet',
       applicationVersion,
       studioGestures: false,
+      studioWakeEnabled: false,
+      studioWakeAccessKey: '',
+      studioWakeKeyword: '',
+      studioWakeModel: '',
       releaseBuild: releaseBuild || null
     }
   },

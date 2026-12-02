@@ -49,9 +49,11 @@ public sealed class RealtimeVoiceSession
     private readonly bool _interactiveChoices;
     private readonly bool _normalities;
     private long _persistentRevision;
+    private long _selectionRequest;
     private RealtimeSelection? _selection;
-    private string _turnGroup = Guid.NewGuid().ToString();
-    private readonly Dictionary<string, string> _responseGroups = [];
+    private Turn _turn = new(Guid.NewGuid().ToString(), null);
+    private Turn? _continuation;
+    private readonly Dictionary<string, Turn> _responseTurns = [];
     private string[] _keyterms = ["superfície corporal", "átrio esquerdo", "septo", "ventrículo", "normalidade", "aorta"];
     private string _expectedJson;
     private long _sequence = -1;
@@ -70,8 +72,9 @@ public sealed class RealtimeVoiceSession
     public Guid Id => _stored.Id;
     public bool IsStopped => _sessionToken.IsCancellationRequested;
     public string? StartupFailureReason { get; private set; }
-    private sealed record Call(string Id, string Response, string Name, string Arguments, string Group, long Generation, CancellationToken Token, long Revision, string OperationGroup, long ChoiceEpoch);
-    private sealed class Batch { public int Pending; public bool Closed; public bool Continued; public bool Cancelled; public bool AwaitingChoice; }
+    private sealed record Call(string Id, string Response, string Name, string Arguments, string Group, long Generation, CancellationToken Token, long Revision, string OperationGroup, long ChoiceEpoch, RealtimeSelection? Selection);
+    private sealed record Turn(string Group, RealtimeSelection? Selection);
+    private sealed class Batch(Turn turn) { public Turn Turn { get; } = turn; public int Pending; public bool Closed; public bool Continued; public bool Cancelled; public bool AwaitingChoice; }
     private sealed record Proposal(string Id, long Revision, SalvarComposicaoRequest Composition);
 
     public RealtimeVoiceSession(string connection, ClaimsPrincipal user, VoiceSession stored, int? model, string key,
@@ -242,7 +245,7 @@ public sealed class RealtimeVoiceSession
                 configured = true;
                 Send(new { type = "session.update", session = new
                 {
-                    instructions = "Você monta laudos em português brasileiro por ferramentas. Sempre consulte o rascunho para obter IDs. Preserve campos não mencionados. Use somente medidas do catálogo e esclareça ambiguidades. Reutilize grupoOperacao e substituirOperacao=true para corrigir a mesma intenção. Uma nova fala pode adicionar outra intenção; não desfaça tudo. Nunca confirme um salvamento: apenas prepare a proposta e aguarde o botão na interface. Não invente dados clínicos. Seja silencioso e conciso.",
+                    instructions = "Você monta laudos em português brasileiro por ferramentas. Sempre consulte o rascunho para obter IDs. Para 'esta medida', 'esta seção' ou 'aqui', use somente a seleção retornada para a instrução; se não houver alvo adequado, peça que o usuário selecione. MedJarvis é uma palavra de ativação: sozinha não autoriza nenhuma ação. Preserve campos não mencionados. Use somente medidas do catálogo e esclareça ambiguidades. Reutilize grupoOperacao e substituirOperacao=true para corrigir a mesma intenção. Uma nova fala pode adicionar outra intenção; não desfaça tudo. Nunca confirme um salvamento: apenas prepare a proposta e aguarde o botão na interface. Não invente dados clínicos. Seja silencioso e conciso.",
                     turn_detection = new { type = "server_vad", silence_duration_ms = _config.SilenceDurationMs },
                     audio = new { input = new { format = new { type = "audio/pcm", rate = 24000 }, transcription = new { language_hint = "pt-BR", keyterms = _keyterms } } },
                     tools = (_persistentId.HasValue || _stored.ImportedDocumentJson is not null ? StudioRealtimeAdapter.Tools : RealtimeTools.Definitions).Concat(_normalities ? new[] { RealtimeTools.NormalityReview } : Array.Empty<object>())
@@ -271,27 +274,47 @@ public sealed class RealtimeVoiceSession
             }
             else if (type is "input_audio_buffer.speech_started" or "input_audio_buffer.speech_stopped")
             {
-                if (type.EndsWith("started")) _turnGroup = Guid.NewGuid().ToString();
+                if (type.EndsWith("started"))
+                {
+                    lock (_gate)
+                    {
+                        _turn = new(Guid.NewGuid().ToString(), _selection);
+                    }
+                }
                 await _emit("SpeechState", new { sessionId = Id, speaking = type.EndsWith("started") });
             }
             else if (type == "conversation.item.input_audio_transcription.completed")
                 await _emit("Transcript", new { sessionId = Id, text = e.GetProperty("transcript").GetString() });
-            else if (type == "response.created") { lock (_gate) { _responseActive = true; if (_persistentId.HasValue) _responseGroups[e.GetProperty("response").GetProperty("id").GetString()!] = _turnGroup; } }
+            else if (type == "response.created")
+            {
+                lock (_gate)
+                {
+                    _responseActive = true;
+                    var responseId = e.GetProperty("response").GetProperty("id").GetString()!;
+                    _responseTurns[responseId] = _continuation ?? _turn;
+                    _continuation = null;
+                }
+            }
             else if (type == "response.function_call_arguments.done") QueueCall(e);
             else if (type == "response.done")
             {
                 var response = e.GetProperty("response");
                 var id = response.GetProperty("id").GetString()!;
+                bool hasTools;
                 lock (_gate)
                 {
                     _responseActive = false;
-                    if (_batches.TryGetValue(id, out var batch))
+                    _responseTurns.Remove(id);
+                    hasTools = _batches.TryGetValue(id, out var batch);
+                    if (batch is not null)
                     {
                         batch.Closed = true;
                         batch.Cancelled = response.TryGetProperty("status", out var status) && status.GetString() != "completed";
                     }
                     ContinueReadyBatches();
                 }
+                if (!hasTools)
+                    await _emit("TurnSettled", new { sessionId = Id });
             }
             else if (type is "response.output_audio.delta" or "response.audio.delta")
             {
@@ -333,13 +356,15 @@ public sealed class RealtimeVoiceSession
             _operationTokens.Add(cts);
             var generation = ++_generation;
             _groups[group] = (generation, cts);
-            if (!_batches.TryGetValue(response, out var batch)) _batches[response] = batch = new Batch();
+            if (!_batches.TryGetValue(response, out var batch))
+                _batches[response] = batch = new Batch(_responseTurns.GetValueOrDefault(response, _turn));
             batch.Pending++;
             var name = e.GetProperty("name").GetString()!;
             var choiceEpoch = _choiceGate.Queue(id, name);
             // Log before publishing: a consumer may run as soon as TryWrite succeeds.
             TraceDispatch(id, "enqueueing");
-            if (!_tools.Writer.TryWrite(new Call(id, response, name, arguments, group, generation, cts.Token, Interlocked.Read(ref _persistentRevision), _persistentId.HasValue ? _responseGroups.GetValueOrDefault(response, _turnGroup) : group, choiceEpoch)))
+            if (!_tools.Writer.TryWrite(new Call(id, response, name, arguments, group, generation, cts.Token,
+                Interlocked.Read(ref _persistentRevision), _persistentId.HasValue ? batch.Turn.Group : group, choiceEpoch, batch.Turn.Selection)))
             {
                 _choiceGate.EndSearch(id);
                 throw new InvalidOperationException("Tool queue saturated.");
@@ -354,7 +379,13 @@ public sealed class RealtimeVoiceSession
         var ready = _batches.Values.Where(b => b.Closed && b.Pending == 0 && !b.Continued).ToArray();
         if (ready.Length == 0) return;
         foreach (var b in ready) b.Continued = true;
-        if (!_choiceGate.HasPending && ready.Any(b => !b.Cancelled && !b.AwaitingChoice)) { _responseActive = true; Send(new { type = "response.create" }); }
+        var continuation = ready.LastOrDefault(b => !b.Cancelled && !b.AwaitingChoice);
+        if (!_choiceGate.HasPending && continuation is not null)
+        {
+            _continuation = continuation.Turn;
+            _responseActive = true;
+            Send(new { type = "response.create" });
+        }
     }
 
     private Task StartToolWorker()
@@ -402,7 +433,7 @@ public sealed class RealtimeVoiceSession
                     EnsureCurrent(call);
                     result = _choiceGate.CanExecute(call.ChoiceEpoch, call.Name)
                         ? await StudioRealtimeAdapter.Execute(commands, persistent.ToString(), int.Parse(_stored.OwnerUserId), call.Name,
-                            parsed.RootElement, commandId, call.Revision, _selection, call.Token, call.OperationGroup)
+                            parsed.RootElement, commandId, call.Revision, call.Selection, call.Token, call.OperationGroup)
                         : new { status = _choiceGate.RequiresDecision(call.ChoiceEpoch) ? "awaiting_user_choice" : "retry_after_search", message = "Aguarde a consulta terminar e, se houver sugestões, a escolha ou o cancelamento na interface. Não adivinhe uma opção." };
                     var payload = JsonSerializer.SerializeToElement(result, StudioDocumentEditor.Json);
                     if (payload.TryGetProperty("draft", out var updated))
@@ -419,14 +450,14 @@ public sealed class RealtimeVoiceSession
                         var offered = _choiceGate.Offer(call.ChoiceEpoch, token);
                         result = new { status = "awaiting_user_choice", message = "Aguarde a seleção explícita na interface.", candidates, revision = current.Revision };
                         if (offered)
-                            await _emit("ChoiceRequested", new { sessionId = Id, draftId = persistent.ToString(), revision = current.Revision, draft = current, candidates, sectionId = _selection?.SectionId, token });
+                            await _emit("ChoiceRequested", new { sessionId = Id, draftId = persistent.ToString(), revision = current.Revision, draft = current, candidates, sectionId = call.Selection?.SectionId, token });
                     }
                 }
                 else if (_interactiveChoices && !_choiceGate.CanExecute(call.ChoiceEpoch, call.Name))
                     result = new { status = _choiceGate.RequiresDecision(call.ChoiceEpoch) ? "awaiting_user_choice" : "retry_after_search", message = "Aguarde a escolha ou o cancelamento na interface. Não adivinhe uma medida." };
                 else if (_stored.ImportedDocumentJson is not null && call.Name != "buscar_medidas")
                 {
-                    if (call.Name == "consultar_rascunho") result = new { status = "completed", revision = _stored.ImportedRevision, document = ImportedVoiceEditor.Document(_stored) };
+                    if (call.Name == "consultar_rascunho") result = new { status = "completed", revision = _stored.ImportedRevision, document = ImportedVoiceEditor.Document(_stored), selection = call.Selection };
                     else if (call.Name == "preparar_salvamento") result = new { status = "unavailable", message = "Modelo importado: baixe o JSON completo. A publicação perderia componentes." };
                     else
                     {
@@ -471,7 +502,7 @@ public sealed class RealtimeVoiceSession
                     try
                     {
                         EnsureCurrent(call); EnsureUnchanged();
-                        if (call.Name == "consultar_rascunho") result = new { status = "completed", revision = _draft.Revision, campos = _draft.Describe() };
+                        if (call.Name == "consultar_rascunho") result = new { status = "completed", revision = _draft.Revision, campos = _draft.Describe(), selection = call.Selection };
                         else if (call.Name == "preparar_salvamento")
                         {
                             if (_model is not { } model) throw new InvalidOperationException("Selecione na interface um modelo de destino antes de iniciar a sessão.");
@@ -506,7 +537,7 @@ public sealed class RealtimeVoiceSession
             catch (Exception ex)
             {
                 result = ex is MeasureInUseException blocked ? new {status = "error", code = blocked.Code, message = blocked.Message, details = blocked.Details} :
-                    (object)new { status = "error", message = ex is InvalidOperationException or HubException ? ex.Message : "Falha ao executar a ferramenta. Rascunho preservado." };
+                    (object)new { status = "error", message = ex is InvalidOperationException or HubException or StudioException ? ex.Message : "Falha ao executar a ferramenta. Rascunho preservado." };
                 await _emit("ToolFailed", new { sessionId = Id, callId = call.Id, result });
             }
             lock (_gate)
@@ -539,11 +570,41 @@ public sealed class RealtimeVoiceSession
         call.Token.ThrowIfCancellationRequested();
         lock (_gate) if (_groups[call.Group].Generation != call.Generation) throw new OperationCanceledException();
     }
-    public void SetContext(RealtimeSelection selection)
+    public async Task SetContext(RealtimeSelection selection)
     {
-        if (!_persistentId.HasValue) return;
-        if ((selection.SectionId is not null && !Guid.TryParse(selection.SectionId, out _)) || (selection.ItemId is not null && !Guid.TryParse(selection.ItemId, out _))) throw new HubException("Seleção inválida.");
-        _selection = selection; Interlocked.Exchange(ref _persistentRevision, selection.Revision);
+        var request = Interlocked.Increment(ref _selectionRequest);
+        try
+        {
+            if (_persistentId is { } persistent)
+            {
+                await using var scope = _scopes.CreateAsyncScope();
+                var draft = await scope.ServiceProvider.GetRequiredService<StudioDraftService>()
+                    .Get(persistent.ToString(), int.Parse(_stored.OwnerUserId), _sessionToken);
+                var selected = StudioVoiceSelection.Validate(draft.Document, selection, draft.Revision);
+                lock (_gate)
+                {
+                    if (request != Interlocked.Read(ref _selectionRequest) || draft.Revision < Interlocked.Read(ref _persistentRevision)) return;
+                    _selection = selected;
+                    Interlocked.Exchange(ref _persistentRevision, draft.Revision);
+                }
+            }
+            else
+            {
+                lock (_gate)
+                {
+                    if (request != Interlocked.Read(ref _selectionRequest)) return;
+                    EnsureUnchanged();
+                    var imported = _stored.ImportedDocumentJson is not null;
+                    var document = imported ? ImportedVoiceEditor.Document(_stored) : StudioVoiceSelection.FromFields(_expectedJson);
+                    _selection = StudioVoiceSelection.Validate(document, selection, _stored.ImportedRevision, imported);
+                }
+            }
+        }
+        catch (StudioException ex)
+        {
+            lock (_gate) if (request == Interlocked.Read(ref _selectionRequest)) _selection = null;
+            throw new HubException(ex.Message);
+        }
     }
     private void EnsureUnchanged()
     {

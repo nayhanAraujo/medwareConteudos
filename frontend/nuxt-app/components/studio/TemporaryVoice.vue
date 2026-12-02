@@ -6,7 +6,7 @@ import {isNormalityInstruction,normalitySummary} from '~/utils/studioNormality'
 import type {StudioNormality,StudioSection,StudioVariable,StudioItem} from '~/types/studioDraft'
 import type { GestureSelection, MeasureMove } from '~/utils/studioGesture'
 const props=defineProps<{realtimeAvailable:boolean;busy:boolean;applying?:boolean;listening:boolean;speechSupported:boolean;speechError:string|null;transcript:string;download:()=>Promise<boolean>;measureNotice?:string;normalities?:boolean;gesturesEnabled?:boolean}>()
-const emit=defineEmits<{started:[response:VoiceSessionResponse];speak:[];stop:[];apply:[];upload:[file:File];blocked:[block:RemovalBlock];'update:transcript':[text:string]}>()
+const emit=defineEmits<{started:[response:VoiceSessionResponse];speak:[];stop:[];apply:[selection: typeof voiceSelection.value];upload:[file:File];blocked:[block:RemovalBlock];'update:transcript':[text:string]}>()
 const store=useVoiceSessionStore(),api=useApi(),voiceApi=useVoiceApi()
 const source=ref<'new'|'open'|'json'|'image'>('new'),sourceOpen=ref(false),creating=ref(false),error=ref(''),mode=ref('steps')
 const normalCatalog=ref<StudioVariable[]>([])
@@ -51,9 +51,9 @@ function requestNormality(text:string){
 function chooseNormalTarget(id:string){const text=normalSpeech.value;normalSpeech.value='';void openNormality(id,text)}
 function applySteps(){
   if(props.normalities && isNormalityInstruction(props.transcript))requestNormality(props.transcript)
-  else emit('apply')
+  else emit('apply', voiceSelection.value)
 }
-const pane=ref<{stop:()=>Promise<void>}|null>(null),active=ref(false)
+const pane=ref<{stop:()=>Promise<void>;start:()=>Promise<void>;listening:boolean;wakeState:string;enableWake:()=>Promise<void>}|null>(null),active=ref(false)
 const models=ref<{codModelo:number;nome:string}[]>([]),model=ref<number|null>(null)
 const column=ref(1),lastBlocked=ref('')
 const manualMessage = ref('')
@@ -90,9 +90,14 @@ watch(() => store.camposScriptJson, () => {
   if (!section || (selection.itemId && !section.items.some(item => item.id === selection.itemId))) gestureSelection.value = null
 })
 const gestureModel = ref<HTMLElement | null>(null)
+const voiceSelection = computed(() => ({
+  revision: store.revision,
+  sectionId: gestureSelection.value?.sectionId ?? null,
+  itemId: gestureSelection.value?.itemId ?? null
+}))
+const voiceMutating = ref(false)
 const gesturesSuspended = computed(() => {
-  if (active.value || props.listening) return 'Gestos pausados enquanto a edição por voz está ativa.'
-  if (cannotLeave.value || props.applying) return 'Gestos pausados até concluir a ação em andamento.'
+  if (creating.value || props.busy || pendingManual.value || choice.value || props.applying) return 'Gestos pausados até concluir a ação em andamento.'
 })
 const destinations = computed(() => store.camposScript.camposScript
   .filter(field => field.tipo === 'etiqueta' && field.id != null && [1, 2].includes(Number(field.coluna ?? 1)))
@@ -140,8 +145,14 @@ async function remove(sourceId: string) {
   if (result.isConfirmed) await manual(sourceId)
 }
 async function moveMeasure(value: MeasureMove) {
-  if (cannotLeave.value) return
+  if (gesturesSuspended.value || voiceMutating.value) return
+  const resume = pane.value?.listening === true
+  const wake = pane.value?.wakeState === 'waiting'
   await manual(value.sourceId, 'move', value)
+  if (resume && !error.value) {
+    if (wake) await pane.value?.enableWake()
+    else await pane.value?.start()
+  }
 }
 async function manual(sourceId:string|null,operation='remove',target?:{sectionId:string;beforeItemId:string|null}){
   if(creating.value||props.busy||props.listening||!store.sessionId)return
@@ -206,8 +217,8 @@ defineExpose({locate, receiveChoice})
         </div>
       </section>
       <aside class="voice-workspace-assistant space-y-4 rounded-xl border border-ds-divider bg-ds-surface-elevated p-3" aria-label="Assistente de voz">
-        <StudioGestureControls v-if="gesturesEnabled && !sourceOpen" :key="store.sessionId" :model="gestureModel" :revision="store.camposScriptJson" :suspended="gesturesSuspended" @select="gestureSelection = $event" @move="moveMeasure" />
-        <StudioRealtimeVoicePanel v-if="mode === 'continuous'" :key="store.sessionId" ref="pane" @temporary-change="notifyVoiceChange" @normality="requestNormality" friendly :awaiting-choice="!!choice"
+        <StudioGestureControls v-if="gesturesEnabled && !sourceOpen" :key="store.sessionId" :model="gestureModel" :revision="store.camposScriptJson" :suspended="gesturesSuspended" :pinch-suspended="voiceMutating || listening" @select="gestureSelection = $event" @move="moveMeasure" />
+        <StudioRealtimeVoicePanel v-if="mode === 'continuous'" :key="store.sessionId" ref="pane" @temporary-change="notifyVoiceChange" @normality="requestNormality" friendly :audio-suspended="creating || !!normalEdit || !!normalSpeech" :item-name="normalTargets.find(item => item.id === voiceSelection.itemId)?.name" :section-name="snapshot(store.camposScript.camposScript).find(section => section.id === voiceSelection.sectionId)?.name" :context="voiceSelection" @mutating="voiceMutating = $event" :awaiting-choice="!!choice"
           @choice="receiveChoice" @active="value => { active = value; if (value) editing() }" @blocked="emit('blocked', $event)" @fallback="switchMode('steps')" />
         <StudioDsCard v-else title="Assistente de voz">
           <StudioVoiceStepControls :model-value="transcript" :listening="listening" :supported="speechSupported" :busy="busy" :applying="applying"

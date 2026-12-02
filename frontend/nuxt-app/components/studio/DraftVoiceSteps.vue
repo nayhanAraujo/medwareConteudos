@@ -1,19 +1,19 @@
 <script setup lang="ts">
 import { isNormalityInstruction } from '~/utils/studioNormality'
 import type {StudioDraft} from '~/types/studioDraft'
-const props=defineProps<{draft:StudioDraft;normalities?:boolean;disabled?:boolean}>()
+const props=defineProps<{draft:StudioDraft;normalities?:boolean;disabled?:boolean;selection?:{revision:number;sectionId:string|null;itemId:string|null}}>()
 const emit=defineEmits<{normality:[text:string];updated:[draft:StudioDraft,applied:boolean];blocked:[block:any];active:[active:boolean];editing:[];choice:[prompt:any]}>()
 const api=useApi()
 const {transcribeAudio}=useVoiceApi()
 const {isSupported,isListening,transcript,start,stop,error:speechError}=useSpeechRecognition()
 const busy=ref(false),applying=ref(false),error=ref(''),message=ref('')
-const attempt=ref<{commandId:string;expectedRevision:number;transcript:string}|null>(null)
+const attempt=ref<{commandId:string;expectedRevision:number;transcript:string;selection?:typeof props.selection}|null>(null)
 watch([busy,isListening,attempt],()=>emit('active',busy.value||isListening.value||!!attempt.value))
 async function apply(){
   if(props.disabled||busy.value||isListening.value||!transcript.value.trim()&&!attempt.value)return
   if(props.normalities && !attempt.value && isNormalityInstruction(transcript.value)){emit('normality', transcript.value.trim());stop();return}
   stop();busy.value=true;applying.value=true;error.value=''
-  attempt.value??={commandId:crypto.randomUUID(),expectedRevision:props.draft.revision,transcript:transcript.value.trim()}
+  attempt.value??={commandId:crypto.randomUUID(),expectedRevision:props.draft.revision,transcript:transcript.value.trim(),selection:props.selection && {...props.selection}}
   try{emit('updated',await api.post<StudioDraft>(`/api/voice/rascunhos/${props.draft.id}/utterance`,attempt.value),true);attempt.value=null;transcript.value='';message.value=''}
   catch(e){const failure = e as {code?:string;details?:unknown;status?:number}
     if(failure.code==='measure_choice_required' && failure.details){attempt.value=null;emit('choice',failure.details)}

@@ -27,11 +27,13 @@ export function useVoiceApi() {
     transcript: string,
     intent: VoiceUtteranceIntent = 'build',
     sttSource: VoiceSttSource = 'browser',
-    interactiveChoices = false
+    interactiveChoices = false,
+    selection?: { revision: number; sectionId: string | null; itemId: string | null }
   ): Promise<VoiceUtteranceResponse> =>
     await api.post<VoiceUtteranceResponse>(`/api/voice/sessions/${sessionId}/utterance`, {
       transcript,
       interactiveChoices,
+      selection,
       intent: intent === 'edit' ? 'edit' : 'build',
       sttSource: sttSource === 'server' ? 'Server' : 'Browser'
     })

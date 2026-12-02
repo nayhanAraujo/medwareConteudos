@@ -3,12 +3,16 @@ import { readFile } from 'node:fs/promises'
 import { stripTypeScriptTypes } from 'node:module'
 import test from 'node:test'
 import { ref } from 'vue'
+import { bufferWakeFrame, wakePcm16 } from '../utils/studioWakeAudio.ts'
 
 const source = await readFile(new URL('../composables/useRealtimeVoice.ts', import.meta.url), 'utf8')
-const code = stripTypeScriptTypes(source.replace(/^import .*$/gm, '').replace('export function', 'function'))
+const code = stripTypeScriptTypes(source.replace(/^import .*$/gm, '').replace('export function', 'function')
+  .replace("import('@picovoice/porcupine-web')", 'loadDetector()'))
 
-function fixture(options) {
+function fixture(options, wake = false) {
   const events = new Map(), calls = []
+  let detect, worklet
+  const stopTrack = { count:0 }
   const store = { sessionId: 'draft-1', camposScriptJson: '{"camposScript":[]}',
     get camposScript() { return JSON.parse(this.camposScriptJson) },
     updateCamposScript(json) { this.camposScriptJson = json }, addHistory() {} }
@@ -20,13 +24,64 @@ function fixture(options) {
     }
   }
   const deps = {
-    ref, useRuntimeConfig: () => ({ public: { apiBase: '/api-dotnet' } }), useAuthStore: () => ({ token: 'test-token' }),
-    useVoiceSessionStore: () => store, onBeforeUnmount() {}, HttpTransportType: { WebSockets: 1 }, LogLevel: { None: 6 },
+    ref, useRuntimeConfig: () => ({ public: { apiBase: '/api-dotnet', studioWakeEnabled:wake,
+      studioWakeAccessKey:'test', studioWakeKeyword:'/test.ppn', studioWakeModel:'/test.pv' } }), useAuthStore: () => ({ token: 'test-token' }),
+    useVoiceSessionStore: () => store, onMounted() {}, onBeforeUnmount() {}, HttpTransportType: { WebSockets: 1 }, LogLevel: { None: 6 },
+    bufferWakeFrame, wakePcm16,
+    navigator: {mediaDevices:{async getUserMedia() { return { getTracks: () => [{stop() { stopTrack.count++ }}] } }}},
+    AudioContext: class {
+      audioWorklet = {async addModule() {}}
+      async resume() {}
+      async close() {}
+      createGain() { return { gain:{}, connect() {}, disconnect() {} } }
+      createMediaStreamSource() { return { connect:node => node } }
+    },
+    AudioWorkletNode: class {
+      port = {}
+      constructor() { worklet = this }
+      connect(node) { return node }
+      disconnect() {}
+    },
+    loadDetector: async () => ({PorcupineWorker:{async create(_, model, callback) {
+      detect = callback
+      return { sampleRate:16000, frameLength:512, process() {}, terminate() {} }
+    }}}),
     HubConnectionBuilder: class { withUrl() { return this } configureLogging() { return this } build() { return hub } }
   }
   const create = new Function(...Object.keys(deps), `${code}; return useRealtimeVoice;`)(...Object.values(deps))
-  return { client: create(options), events, calls, store }
+  return { client: create(options), events, calls, store, stopTrack, detect: () => detect(), frame: frame => worklet.port.onmessage({data:frame}) }
 }
+
+test('temporary selection reaches the hub and the speech turn locks editing until processing settles', async () => {
+  const f = fixture({ selection: () => ({revision:0, sectionId:'4', itemId:'8'}) })
+  await f.client.start()
+  assert.deepEqual(f.calls.find(c => c.name === 'SetContext')?.value, {revision:0, sectionId:'4', itemId:'8'})
+  f.events.get('SpeechState')({sessionId:'draft-1', speaking:true})
+  f.events.get('SpeechState')({sessionId:'draft-1', speaking:false})
+  assert.equal(f.client.turnPending.value, true)
+  f.events.get('TurnSettled')({sessionId:'draft-1'})
+  assert.equal(f.client.turnPending.value, false)
+  await f.client.stop()
+})
+
+test('MedJarvis sends no audio while waiting, forwards buffered frames in order and releases capture', async () => {
+  const f = fixture(undefined, true)
+  await f.client.enableWake()
+  assert.equal(f.client.wakeState.value, 'waiting')
+  for (const marker of [1,2]) f.frame(new Int16Array(960).fill(marker).buffer)
+  assert.equal(f.calls.filter(c => c.name === 'AppendAudio').length, 0)
+  f.detect()
+  f.frame(new Int16Array(960).fill(3).buffer)
+  assert.deepEqual(f.calls.filter(c => c.name === 'AppendAudio').map(c => [
+    c.value.sequence, atob(c.value.audio).charCodeAt(0)
+  ]), [[0,1],[1,2],[2,3]])
+  f.events.get('SpeechState')({sessionId:'draft-1', speaking:true})
+  f.events.get('SpeechState')({sessionId:'draft-1', speaking:false})
+  f.events.get('TurnSettled')({sessionId:'draft-1'})
+  assert.equal(f.client.wakeState.value, 'waiting')
+  await f.client.stop()
+  assert.equal(f.stopTrack.count, 1)
+})
 
 test('an empty realtime catalog result shows a notice that clears on a later matching search', async () => {
   const f = fixture(); await f.client.start()

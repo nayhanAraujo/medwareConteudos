@@ -127,7 +127,7 @@ const onJsonImported = (result: {session?: VoiceSessionResponse}) => {
   toast('Modelo JSON importado. As configurações originais foram preservadas.', 'success')
 }
 
-const applyTranscript = async (intent: VoiceUtteranceIntent, guided = false) => {
+const applyTranscript = async (intent: VoiceUtteranceIntent, guided = false, selection?: { revision: number; sectionId: string | null; itemId: string | null }) => {
   if (sending.value || generating.value || !voiceStore.sessionId || !editableTranscript.value.trim()) return false
 
   const text = editableTranscript.value.trim()
@@ -142,7 +142,7 @@ const applyTranscript = async (intent: VoiceUtteranceIntent, guided = false) => 
   startProgress()
   try {
     const result = guided
-      ? await applyUtterance(sessionId, text, effectiveIntent, 'browser', true)
+      ? await applyUtterance(sessionId, text, effectiveIntent, 'browser', true, selection)
       : await applyUtterance(sessionId, text, effectiveIntent, 'browser')
     if (voiceStore.sessionId !== sessionId) return false
     if (result.revision != null && result.revision < voiceStore.revision) return false
@@ -374,7 +374,7 @@ const onNewSession = () => {
       <StudioTemporaryVoice v-else ref="temporaryView" :normalities="capabilities.normalities" :realtime-available="capabilities.realtimeVoice" :busy="sending || generating" :applying="applying" :gestures-enabled="gesturesEnabled"
         :listening="isListening" :speech-supported="isSupported" :speech-error="speechError" v-model:transcript="editableTranscript"
         :download="guidedDownload" :measure-notice="measureNotice" @started="onGuidedStarted" @speak="measureNotice = ''; startSpeech()" @stop="stopSpeech"
-        @apply="applyTranscript(hasModel ? 'edit' : 'build', true)" @upload="onUploadAudio($event, true)" @blocked="voiceBlock = $event">
+        @apply="applyTranscript(hasModel ? 'edit' : 'build', true, $event)" @upload="onUploadAudio($event, true)" @blocked="voiceBlock = $event">
         <template #advanced="{ disabled }"><button type="button" :disabled="disabled" class="mt-3 rounded border border-ds-divider p-2" @click="conventionalOptions = true">Abrir edição convencional</button></template>
       </StudioTemporaryVoice>
     </div>

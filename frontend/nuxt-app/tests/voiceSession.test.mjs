@@ -50,6 +50,17 @@ function harness({ response, exportFails = false, applyFails = false, applyError
   return { ...page, store, calls, exports, messages }
 }
 
+test('guided typed instructions send the selected section and item with the work revision', async () => {
+  const f = harness({response: {
+    camposScriptJson: JSON.stringify({camposScript: [{nome:'PESO'}, {nome:'ALTURA'}]}),
+    summary:'Estrutura atualizada.', warnings: [], revision:5
+  }})
+  f.store.revision = 4
+  const selection = {revision:4, sectionId:'1', itemId:'2'}
+  assert.equal(await f.applyTranscript('edit', true, selection), true)
+  assert.deepEqual(f.calls[0].slice(4), [true, selection])
+})
+
 test('guided ambiguous measure opens suggestions without changing the model or recording history', async () => {
   const details = { token: 'signed-token', candidates: [{ codVariavel: 1, nome: 'Peso' }] }
   const page = harness({ applyError: Object.assign(new Error('Confirme a medida'), { code: 'measure_choice_required', details }) })

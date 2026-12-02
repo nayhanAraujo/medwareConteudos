@@ -19,6 +19,21 @@ namespace ConversorHtml.Tests;
 public class RealtimeVoiceProtocolTests
 {
     [Fact]
+    public async Task TemporaryTurnKeepsSelectionCapturedAtSpeechStart()
+    {
+        await using var fixture = new Fixture();
+        await fixture.Start();
+        await fixture.Session.SetContext(new(0, "1", "2"));
+        fixture.Wire.Push(new { type = "input_audio_buffer.speech_started" });
+        await fixture.Wait(() => fixture.Events.Any(e => e.Name == "SpeechState"));
+        await fixture.Session.SetContext(new(0, "1", null));
+        fixture.Call("contextual-selection", "consultar_rascunho", "{}");
+        await fixture.Wait(() => fixture.Events.Any(e => e.Name == "ToolCompleted"));
+        var result = fixture.Events.Single(e => e.Name == "ToolCompleted").Payload.GetProperty("result");
+        Assert.Equal("2", result.GetProperty("selection").GetProperty("ItemId").GetString());
+    }
+
+    [Fact]
     public async Task InvalidVadAcknowledgementReportsSafeReasonAndKeepsAudioBlocked()
     {
         var fixture = new Fixture();

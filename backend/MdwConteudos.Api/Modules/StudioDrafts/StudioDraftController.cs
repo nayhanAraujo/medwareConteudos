@@ -45,19 +45,24 @@ public sealed class StudioDraftController(StudioDraftService drafts, IFormulasMo
     [HttpPost] public async Task<IActionResult> Create(DraftCreate request, CancellationToken ct) => Ok(await drafts.Create(Owner, request, ct));
     [HttpGet("{id:guid}")] public async Task<IActionResult> Get(Guid id, CancellationToken ct) => Ok(await drafts.Get(id.ToString(), Owner, ct));
     [HttpPost("{id:guid}/comandos")] public async Task<IActionResult> Command(Guid id, DraftCommand request, CancellationToken ct) => Ok(await drafts.Command(id.ToString(), Owner, request, ct));
-    public sealed record SpokenEdit(string Transcript,string CommandId,long ExpectedRevision);
+    public sealed record SpokenEdit(string Transcript,string CommandId,long ExpectedRevision,
+        MdwConteudos.Api.Modules.RealtimeVoice.RealtimeSelection? Selection = null);
     [HttpPost("{id:guid}/utterance"), RequirePermission("studio","voz")]
     public async Task<IActionResult> ApplySpeech(Guid id, SpokenEdit request, [FromServices] IVoiceLaudoService planner, CancellationToken ct)
     {
         if(string.IsNullOrWhiteSpace(request.Transcript) || request.Transcript.Length>8000 || !Guid.TryParse(request.CommandId,out _)) throw new StudioException(400,"Informe uma instrução e um identificador válidos.");
-        var group = "voice-step:" + StudioDraftService.Hash(new {request.Transcript,request.ExpectedRevision});
+        var group = "voice-step:" + (request.Selection is null
+            ? StudioDraftService.Hash(new {request.Transcript,request.ExpectedRevision})
+            : StudioDraftService.Hash(new {request.Transcript,request.ExpectedRevision,request.Selection}));
         var previous=(await drafts.History(id.ToString(),Owner,ct)).FirstOrDefault(h=>h.CommandId.Trim()==request.CommandId);
         var current=await drafts.Get(id.ToString(),Owner,ct);
         if(previous is not null){if(previous.Group.Trim()!=group)throw new StudioException(409,"Identificador já utilizado para outra instrução.");return Ok(current);}
         if(current.Revision!=request.ExpectedRevision)throw new StudioException(409,"O modelo mudou. Confira o estado atual e grave novamente.");
         if(realtime?.IsActive(id)==true)throw new StudioException(409,"Encerre a conversação contínua antes de aplicar a gravação por etapas.");
         var catalog=await models.ListVariaveisAsync(ct);
-        var plan=await planner.PlanStructureAsync(current.Document,catalog.Select(v=>new {v.CodVariavel,v.Nome,v.Sigla,v.Unidade,v.Grupo}),request.Transcript,ct);
+        var selection = request.Selection is null ? null : StudioVoiceSelection.Validate(current.Document, request.Selection, current.Revision);
+        var instruction = StudioVoiceSelection.Instruction(request.Transcript, current.Document, selection);
+        var plan=await planner.PlanStructureAsync(current.Document,catalog.Select(v=>new {v.CodVariavel,v.Nome,v.Sigla,v.Unidade,v.Grupo}),instruction,ct);
         if (plan.MeasureQuery is { } query)
             return Conflict(StudioMeasureQueries.Review(choices, query, id.ToString(), Owner, current.Revision, catalog, current.Document.Secoes));
         if(plan.Commands is null || plan.Commands.Count is <1 or >20)throw new StudioException(400,"Não foi possível identificar uma alteração estrutural. O modelo foi preservado.");

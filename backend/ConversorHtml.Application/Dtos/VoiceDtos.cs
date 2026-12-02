@@ -36,7 +36,10 @@ public class VoiceUtteranceRequestDto
     public VoiceSttSource SttSource { get; set; } = VoiceSttSource.Browser;
     public VoiceUtteranceIntent Intent { get; set; } = VoiceUtteranceIntent.Build;
     public bool InteractiveChoices { get; set; }
+    public VoiceUtteranceSelectionDto? Selection { get; set; }
 }
+
+public sealed record VoiceUtteranceSelectionDto(long Revision, string? SectionId, string? ItemId);
 
 public class VoiceUtteranceResponseDto
 {

@@ -149,3 +149,27 @@ usa o documento e os ajustes publicados existentes.
 4. Confira o resultado no formato final. O TXT aceita faixas simples com ambos os
    limites. Para classes, comentários ou limites abertos, o editor avisa quais
    formatos preservam os valores. Na sessão temporária com ajustes, use JSON Studio.
+
+## Gestos com voz e ativação por MedJarvis
+
+No editor integrado ou temporário, ative a câmera e aponte para uma medida ou
+para o título de uma seção. Diga ou digite “Mova esta medida para o início da
+seção Dados do Paciente”. A seleção é registrada no início da fala na
+conversação contínua ou no clique em **Aplicar** na gravação por etapas.
+Durante o processamento da voz, a pinça fica suspensa.
+
+Para o piloto de ativação por palavra-chave, publique o modelo de português
+(.pv) e a palavra MedJarvis treinada para Web/WASM (.ppn). Configure no Nuxt:
+
+| Variável | Valor |
+| --- | --- |
+| NUXT_PUBLIC_STUDIO_WAKE_ENABLED | true no piloto |
+| NUXT_PUBLIC_STUDIO_WAKE_KEYWORD | URL do arquivo .ppn |
+| NUXT_PUBLIC_STUDIO_WAKE_MODEL | URL do arquivo .pv |
+| NUXT_PUBLIC_STUDIO_WAKE_ACCESS_KEY | Credencial Picovoice aprovada para distribuição ao navegador |
+
+Use uma credencial dedicada ao piloto. O valor é público no navegador.
+Com as quatro configurações preenchidas, clique em **Ativar por “MedJarvis”**
+na conversação contínua e conceda acesso ao microfone. Teste a palavra seguida
+da instrução, com e sem pausa. Confira o retorno a **Aguardando “MedJarvis”**.
+Repita com um rascunho integrado e um JSON aberto no modo temporário.
