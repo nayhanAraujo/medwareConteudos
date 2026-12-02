@@ -106,7 +106,7 @@ public class ConteudosWebService : IConteudosWebService
             "SELECT COALESCE(MAX(CODFRASE), 0) + 1 FROM FRASE", transaction: tx, cancellationToken: ct));
         await conn.ExecuteAsync(new CommandDefinition(
             "INSERT INTO FRASE (CODFRASE, CODGRUPO, CODIGO, TITULO, FRASE, STATUS) VALUES (@Id, @CodGrupo, @Codigo, @Titulo, @Conteudo, @Status)",
-            new { Id = id, request.CodGrupo, Codigo = codigo, Titulo = titulo, Conteudo = ConteudoTextCodec.EncodeUtf8(request.Conteudo), Status = Flag(request.Status) }, tx, cancellationToken: ct));
+            new { Id = id, request.CodGrupo, Codigo = codigo, Titulo = titulo, Conteudo = new FirebirdTextBlob(request.Conteudo), Status = Flag(request.Status) }, tx, cancellationToken: ct));
         await tx.CommitAsync(ct);
         return ApiResponse.Ok(new { codFrase = id });
     }
@@ -128,7 +128,7 @@ public class ConteudosWebService : IConteudosWebService
             throw new ConteudosImpressosException("Já existe outra frase com este código neste grupo.", 409);
         await conn.ExecuteAsync(new CommandDefinition(
             "UPDATE FRASE SET CODGRUPO = @CodGrupo, CODIGO = @Codigo, TITULO = @Titulo, FRASE = @Conteudo, STATUS = @Status WHERE CODFRASE = @Id",
-            new { request.CodGrupo, Codigo = codigo, Titulo = titulo, Conteudo = ConteudoTextCodec.EncodeUtf8(request.Conteudo), Status = Flag(request.Status), Id = id }, tx, cancellationToken: ct));
+            new { request.CodGrupo, Codigo = codigo, Titulo = titulo, Conteudo = new FirebirdTextBlob(request.Conteudo), Status = Flag(request.Status), Id = id }, tx, cancellationToken: ct));
         await tx.CommitAsync(ct);
         return ApiResponse.OkMessage("Frase atualizada com sucesso.");
     }

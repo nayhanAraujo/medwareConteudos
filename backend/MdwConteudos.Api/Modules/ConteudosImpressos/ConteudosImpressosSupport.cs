@@ -63,9 +63,11 @@ public static partial class ConteudoTextCodec
     {
         if (string.IsNullOrWhiteSpace(value)) return string.Empty;
         if (IsRtf(value)) return RtfToHtml(value);
-        if (HtmlMarkerRegex().IsMatch(value)) return value;
+        if (IsHtml(value)) return value;
         return $"<p>{WebUtility.HtmlEncode(value).Replace("\r\n", "<br>").Replace("\n", "<br>")}</p>";
     }
+
+    public static bool IsHtml(string? value) => value is not null && HtmlMarkerRegex().IsMatch(value);
 
     private static string RtfToHtml(string rtf)
     {

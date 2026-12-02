@@ -4,7 +4,10 @@
     <DsPageShell>
       <div class="flex flex-wrap justify-between gap-3 mb-5">
         <DsButton variant="secondary" icon="arrow-clockwise" :loading="loading" @click="loadGroups">Atualizar</DsButton>
-        <DsButton v-if="auth.isAdmin" variant="success" icon="folder-plus" @click="openGroup()">Novo grupo</DsButton>
+        <div class="flex flex-wrap gap-2">
+          <DsButton v-if="auth.can('conteudos', 'importar')" variant="secondary" icon="database-down" @click="openImport">Importar de outro banco</DsButton>
+          <DsButton v-if="auth.isAdmin" variant="success" icon="folder-plus" @click="openGroup()">Novo grupo</DsButton>
+        </div>
       </div>
 
       <DsAlert v-if="errorMsg" variant="error" class="mb-4">{{ errorMsg }}</DsAlert>
@@ -62,6 +65,52 @@
       </div>
     </DsPageShell>
 
+    <DsModal :model-value="importModal" title="Importar de outro banco" size="xl" @update:model-value="closeImport">
+      <div class="space-y-4">
+        <p class="text-sm text-gray-600">Destino <strong>Banco de Referências deste ambiente</strong></p>
+        <DsAlert v-if="importError" variant="error" role="alert">{{ importError }}</DsAlert>
+        <p v-if="loadingSources" role="status" class="text-sm text-gray-600">Buscando origens configuradas...</p>
+        <DsAlert v-else-if="!importSources.length && !importError" variant="info">Nenhum banco de origem está configurado na API.</DsAlert>
+        <div v-else-if="importSources.length" class="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+          <DsSelect :model-value="importSource" label="Banco de origem" :disabled="checkingImport || importing" @update:model-value="selectImportSource">
+            <option value="">Selecione um banco</option>
+            <option v-for="source in importSources" :key="source.id" :value="source.id">{{ source.nome }} · {{ source.tipo === 'Clinicas' ? 'CLINICAS' : 'REFERÊNCIAS' }}</option>
+          </DsSelect>
+          <DsButton variant="secondary" :loading="checkingImport" :disabled="!importSource || importing" @click="loadImportPreview">Conferir prévia</DsButton>
+        </div>
+        <template v-if="importPreview">
+          <div class="grid gap-3 rounded-xl bg-gray-50 p-3 text-sm sm:grid-cols-2" aria-live="polite">
+            <p>{{ importPreview.resumo.grupos }} grupos na origem · <strong>{{ importPreview.resumo.gruposNovos }} novos</strong></p>
+            <p>{{ importPreview.resumo.frases }} frases na origem · <strong>{{ importPreview.resumo.frasesNovas }} novas</strong></p>
+            <p>{{ importPreview.resumo.html }} em HTML · {{ importPreview.rtf }} em RTF</p>
+            <p>{{ importPreview.resumo.tabelas }} frases com tabelas HTML</p>
+          </div>
+          <DsAlert v-if="!hasNewRecords" variant="info">A importação não tem registros novos para incluir.</DsAlert>
+          <DsTable v-if="importPreview.grupos.length">
+            <template #head><tr><th>Grupo na origem</th><th>No destino</th><th>Frases na origem</th><th>Frases novas</th></tr></template>
+            <tr v-for="group in importPreview.grupos" :key="group.id">
+              <td>{{ group.nome }}</td>
+              <td>{{ group.novo ? 'Novo' : 'Já existe' }}</td>
+              <td>{{ group.frases }}</td>
+              <td>
+                <details v-if="group.novas.length">
+                  <summary class="cursor-pointer underline">{{ group.novas.length }} novas</summary>
+                  <ul class="mt-2 space-y-1">
+                    <li v-for="phrase in group.novas" :key="phrase.codigo"><code>{{ phrase.codigo }}</code> {{ phrase.titulo }}</li>
+                  </ul>
+                </details>
+                <span v-else>0</span>
+              </td>
+            </tr>
+          </DsTable>
+        </template>
+      </div>
+      <template #footer>
+        <DsButton variant="secondary" :disabled="importing" @click="closeImport">Cancelar</DsButton>
+        <DsButton :loading="importing" :disabled="!hasNewRecords || checkingImport" @click="confirmImport">Confirmar importação</DsButton>
+      </template>
+    </DsModal>
+
     <DsModal v-model="groupModal" :title="groupForm.codGrupo ? 'Editar grupo' : 'Novo grupo'">
       <form class="space-y-4" @submit.prevent="saveGroup">
         <DsInput v-model="groupForm.nome" label="Nome *" required />
@@ -77,7 +126,7 @@
           <DsInput v-model="phraseForm.titulo" label="Título *" required input-class="md:col-span-2" />
           <DsSelect v-model="phraseForm.status" label="Status"><option :value="1">Ativa</option><option :value="0">Inativa</option></DsSelect>
         </div>
-        <DsTextarea v-model="phraseForm.conteudo" label="Conteúdo HTML ou RTF" :rows="14" hint="RTF legado é preservado; novos conteúdos HTML são gravados em UTF-8." />
+        <DsTextarea v-model="phraseForm.conteudo" label="Conteúdo HTML ou RTF" :rows="14" />
         <div class="flex justify-end gap-2"><DsButton variant="secondary" @click="phraseModal = false">Cancelar</DsButton><DsButton type="submit" :loading="saving">Salvar</DsButton></div>
       </form>
     </DsModal>
@@ -93,13 +142,94 @@ definePageMeta({ layout: 'default' })
 type Group = { codGrupo: number; nome: string; status: number }
 type Phrase = { codFrase: number; codGrupo: number; codigo: string; titulo: string; conteudo: string; conteudoHtml: string; conteudoRtf: string; status: number }
 type Api<T> = { success: boolean; data: T; message?: string }
+type ImportResult = { grupos: number; frases: number; html: number; tabelas: number; gruposNovos: number; frasesNovas: number }
+type ImportSource = { id: string; nome: string; tipo: 'Clinicas' | 'Referencias' }
+type ImportPreview = {
+  resumo: ImportResult
+  grupos: { id: number; nome: string; novo: boolean; frases: number; novas: { codigo: string; titulo: string }[] }[]
+  rtf: number
+  identificador: string
+}
 
 const api = useApi(); const auth = useAuthStore(); const swal = useSwal()
 const groups = ref<Group[]>([]); const phrases = ref<Phrase[]>([]); const selectedGroup = ref<Group | null>(null)
+const importPath = '/api/web/conteudos/frases/importacao/origens'
+const importModal = ref(false)
+const importSources = ref<ImportSource[]>([])
+const importSource = ref('')
+const importPreview = ref<ImportPreview | null>(null)
+const importError = ref('')
+const loadingSources = ref(false)
+const checkingImport = ref(false)
+const importing = ref(false)
+const hasNewRecords = computed(() => {
+  const summary = importPreview.value?.resumo
+  return !!summary && (summary.gruposNovos > 0 || summary.frasesNovas > 0)
+})
 const loading = ref(false); const loadingPhrases = ref(false); const saving = ref(false); const errorMsg = ref('')
 const groupModal = ref(false); const phraseModal = ref(false); const previewModal = ref(false); const preview = ref<Phrase | null>(null)
 const groupForm = reactive({ codGrupo: 0, nome: '', status: 1 })
 const phraseForm = reactive({ codFrase: 0, codigo: '', titulo: '', conteudo: '', status: 1 })
+
+async function openImport() {
+  if (loadingSources.value || checkingImport.value || importing.value) return
+  importSources.value = []
+  selectImportSource('')
+  importModal.value = true
+  loadingSources.value = true
+  try {
+    const { data } = await api.get<Api<ImportSource[]>>(importPath)
+    importSources.value = data
+  } catch (e) {
+    importError.value = message(e)
+  } finally {
+    loadingSources.value = false
+  }
+}
+
+function closeImport() {
+  if (!importing.value) importModal.value = false
+}
+
+function selectImportSource(source: string) {
+  importSource.value = source
+  importPreview.value = null
+  importError.value = ''
+}
+
+async function loadImportPreview() {
+  if (!importSource.value || checkingImport.value || importing.value) return
+  importPreview.value = null
+  importError.value = ''
+  checkingImport.value = true
+  try {
+    const { data } = await api.get<Api<ImportPreview>>(`${importPath}/${encodeURIComponent(importSource.value)}/previa`)
+    importPreview.value = data
+  } catch (e) {
+    importError.value = message(e)
+  } finally {
+    checkingImport.value = false
+  }
+}
+
+async function confirmImport() {
+  if (!importPreview.value || !hasNewRecords.value || importing.value || checkingImport.value) return
+  importing.value = true
+  importError.value = ''
+  try {
+    const { data } = await api.post<Api<ImportResult>>(`${importPath}/${encodeURIComponent(importSource.value)}`, {
+      identificador: importPreview.value.identificador
+    })
+    importModal.value = false
+    await loadGroups()
+    await swal.toast(`${data.gruposNovos} grupo(s) e ${data.frasesNovas} frase(s) importados.`)
+  } catch (e) {
+    importPreview.value = null
+    importError.value = message(e)
+  } finally {
+    importing.value = false
+  }
+}
 
 async function loadGroups() { loading.value = true; errorMsg.value = ''; try { const r = await api.get<Api<Group[]>>('/api/web/conteudos/grupos-frases'); groups.value = r.data || []; if (selectedGroup.value) { selectedGroup.value = groups.value.find(g => g.codGrupo === selectedGroup.value?.codGrupo) || null; if (selectedGroup.value) await loadPhrases() } } catch (e) { errorMsg.value = message(e) } finally { loading.value = false } }
 async function selectGroup(group: Group) { selectedGroup.value = group; await loadPhrases() }

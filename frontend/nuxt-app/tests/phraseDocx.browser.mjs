@@ -13,6 +13,7 @@ await context.addCookies([{ name: 'mdw_token', value: 'isolated-test', url: base
 await context.addInitScript(user => { localStorage.setItem('mdw_token', 'isolated-test'); localStorage.setItem('mdw_user', JSON.stringify(user)) }, user)
 const requests = []
 const rtf = String.raw`{\rtf1\ansi\ansicpg1252{\fonttbl{\f0 Tahoma;}}{\colortbl;\red255\green0\blue0;}\pard\qc\f0\fs28\cf1\b Cora\'e7\'e3o\b0\i  normal\i0\ul  sublinhado\ulnone\par}`
+const html = '<p style="text-align: center"><strong>Fração de ejeção</strong></p><table><tr><td>Ventrículo esquerdo</td><td>60%</td></tr></table>'
 await context.route('**/api-dotnet/**', async route => {
   const url = new URL(route.request().url())
   const path = url.pathname
@@ -23,7 +24,7 @@ await context.route('**/api-dotnet/**', async route => {
     const page = Number(url.searchParams.get('page')) || 1
     const size = Number(url.searchParams.get('pageSize')) || 20
     const count = size === 100 ? (page === 1 ? 100 : 1) : 20
-    data = { items: Array.from({ length: count }, (_, i) => ({ CODFRASE: (page - 1) * size + i + 1, CODIGO: `E${i}`, TITULO: `Frase ${(page - 1) * size + i + 1}`, FRASE: rtf, CODGRUPO: 7, STATUS: -1 })), page, pageSize: size, total: 101 }
+    data = { items: Array.from({ length: count }, (_, i) => ({ CODFRASE: (page - 1) * size + i + 1, CODIGO: `E${i}`, TITULO: `Frase ${(page - 1) * size + i + 1}`, FRASE: page === 1 && i === 1 ? html : rtf, CODGRUPO: 7, STATUS: -1 })), page, pageSize: size, total: 101 }
   }
   await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ success: true, data, total: data.total }) })
 })
@@ -55,11 +56,16 @@ try {
   assert.ok(xml.includes('w:b') && xml.includes('w:i') && xml.includes('w:u'))
   assert.match(xml, /w:color w:val="ff0000"/i)
   assert.ok(xml.includes('Tahoma') && xml.includes('w:jc w:val="center"'))
+  const htmlXml = strFromU8(unzipSync(zip['2 - Frase 2.docx'])['word/document.xml'])
+  assert.match(htmlXml, /<w:tbl>/)
+  assert.match(htmlXml, /Fração de ejeção/)
+  assert.match(htmlXml, /Ventrículo esquerdo/)
+  assert.match(htmlXml, /w:jc w:val="center"/)
   assert.ok(requests.some(r => r.page === '2' && r.pageSize === '100' && !r.search && r.groupId === '7'))
   const output = new URL('../../../.codex-build/phrase-docx/', import.meta.url)
   await mkdir(output, { recursive: true })
   await page.screenshot({ path: fileURLToPath(new URL('desktop.png', output)), fullPage: true })
   await page.setViewportSize({ width: 390, height: 844 })
   await page.screenshot({ path: fileURLToPath(new URL('mobile.png', output)), fullPage: true })
-  console.log('ZIP: 101 DOCX individuais de duas páginas; isolamento das frases, RTF e download validados.')
+  console.log('ZIP: 101 DOCX individuais de duas páginas; RTF, HTML com tabela e download validados.')
 } finally { await browser.close() }

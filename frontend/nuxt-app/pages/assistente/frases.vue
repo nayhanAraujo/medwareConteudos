@@ -4,6 +4,7 @@
       <template #actions>
         <DsButton variant="secondary" size="sm" to="/assistente">Voltar</DsButton>
         <DsButton v-if="selectedGroup" variant="secondary" size="sm" icon="file-earmark-word" :loading="exporting" :disabled="loadingPhrases" @click="exportGroupDocx">Exportar DOCX em ZIP</DsButton>
+        <DsButton v-if="selectedGroup && canImportReferences" variant="secondary" size="sm" icon="database-down" :loading="loadingReferences" @click="openReferenceImport">Importar de Referências</DsButton>
         <DsButton v-if="auth.isAdmin" variant="success" size="sm" icon="folder-plus" @click="openGroupEditor()">Novo grupo</DsButton>
         <DsButton v-if="auth.isAdmin && selectedGroup" variant="success" size="sm" icon="plus-lg" @click="openPhraseEditor()">Nova frase</DsButton>
       </template>
@@ -122,11 +123,30 @@
           <option :value="-1">Ativo</option>
           <option :value="0">Inativo</option>
         </DsSelect>
-        <AssistenteRtfEditor v-model="phraseForm.frase" class="md:col-span-2" @ready="phraseEditorReady = $event" />
+        <div v-if="editingHtml" class="space-y-3 md:col-span-2">
+          <DsTextarea v-model="phraseForm.frase" label="Conteúdo HTML" :rows="8" />
+          <iframe class="w-full min-h-64 rounded-xl border border-gray-200 bg-white" sandbox :srcdoc="phraseForm.frase" title="Prévia da frase HTML" />
+        </div>
+        <AssistenteRtfEditor v-else v-model="phraseForm.frase" class="md:col-span-2" @ready="phraseEditorReady = $event" />
       </div>
       <template #footer>
         <DsButton variant="secondary" @click="phraseModal = false">Cancelar</DsButton>
-        <DsButton :loading="saving" :disabled="!phraseEditorReady" @click="savePhrase">Salvar</DsButton>
+        <DsButton :loading="saving" :disabled="!editingHtml && !phraseEditorReady" @click="savePhrase">Salvar</DsButton>
+      </template>
+    </DsModal>
+
+    <DsModal v-model="referenceModal" title="Importar frases de Referências">
+      <div class="space-y-4">
+        <p>Grupo de destino no Assistente <strong>{{ referenceTarget?.nome }}</strong></p>
+        <DsSelect v-model="referenceGroup" label="Grupo de origem em Referências">
+          <option value="">Selecione</option>
+          <option v-for="group in referenceGroups" :key="group.codGrupo" :value="group.codGrupo">{{ group.nome }} (#{{ group.codGrupo }})</option>
+        </DsSelect>
+        <p class="text-sm text-gray-600">As frases novas recebem os próximos códigos do grupo de destino. Frases com o mesmo título e conteúdo são reaproveitadas.</p>
+      </div>
+      <template #footer>
+        <DsButton variant="secondary" :disabled="importingReferences" @click="referenceModal = false">Cancelar</DsButton>
+        <DsButton :loading="importingReferences" :disabled="!referenceGroup" @click="importReferenceGroup">Importar frases</DsButton>
       </template>
     </DsModal>
 
@@ -165,6 +185,7 @@ type PhraseRow = AssistenteEntity & { id: number; codigoFrase?: string; titulo?:
 
 const auth = useAuthStore()
 const api = useAssistenteApi()
+const webApi = useApi()
 const swal = useSwal()
 
 const groups = ref<GroupRow[]>([])
@@ -187,11 +208,59 @@ const linksOpen = ref(false)
 const linkedId = ref<number | null>(null)
 const phraseForm = reactive({ id: 0, codigoFrase: '', titulo: '', frase: '', codGrupo: '' as number | string, status: -1 })
 const phraseEditorReady = ref(false)
+const editingHtml = ref(false)
+const canImportReferences = computed(() => auth.can('assistente', 'importar') && auth.can('conteudos', 'visualizar'))
+const referenceModal = ref(false)
+const loadingReferences = ref(false)
+const importingReferences = ref(false)
+const referenceGroups = ref<{ codGrupo: number; nome: string }[]>([])
+const referenceTarget = ref<GroupRow | null>(null)
+const referenceGroup = ref<number | string>('')
 const groupForm = reactive({ id: 0, grupo: '', codGrupoPai: '' as number | string, status: -1 })
 let groupSearchTimer: ReturnType<typeof setTimeout> | undefined
 let phraseSearchTimer: ReturnType<typeof setTimeout> | undefined
 
 const pages = computed(() => Math.max(1, Math.ceil(total.value / Number(pageSize.value))))
+
+async function openReferenceImport() {
+  if (!selectedGroup.value) return
+  referenceTarget.value = selectedGroup.value
+  referenceGroup.value = ''
+  loadingReferences.value = true
+  try {
+    const { data } = await webApi.get<{ data: typeof referenceGroups.value }>('/api/web/conteudos/grupos-frases')
+    referenceGroups.value = data
+    if (!data.length) {
+      await swal.toast('Importe os grupos no Banco de frases de Referências primeiro.', 'info')
+      return
+    }
+    referenceModal.value = true
+  } catch (reason) {
+    await swal.toast(message(reason), 'error')
+  } finally {
+    loadingReferences.value = false
+  }
+}
+
+async function importReferenceGroup() {
+  if (!referenceGroup.value || !referenceTarget.value || importingReferences.value) return
+  const target = referenceTarget.value.id
+  importingReferences.value = true
+  try {
+    const { data } = await webApi.post<{ data: { frases: number; frasesNovas: number } }>('/api/web/assistente/frases/importacao-referencias', {
+      grupoReferencia: Number(referenceGroup.value),
+      grupoAssistente: target
+    })
+    referenceModal.value = false
+    if (selectedGroup.value?.id === target) await loadPhrases(1)
+    await swal.toast(`${data.frasesNovas} frase(s) importada(s) e ${data.frases - data.frasesNovas} já existente(s).`)
+  } catch (reason) {
+    await swal.toast(message(reason), 'error')
+  } finally {
+    importingReferences.value = false
+  }
+}
+
 async function exportGroupDocx() {
   if (!selectedGroup.value || exporting.value) return
   const group = { ...selectedGroup.value }
@@ -289,6 +358,7 @@ async function openPhraseEditor(row?: PhraseRow) {
   phraseForm.codigoFrase = detail?.codigoFrase || ''
   phraseForm.titulo = detail?.titulo || ''
   phraseForm.frase = detail?.frase || ''
+  editingHtml.value = phraseForm.frase.trimStart().startsWith('<')
   phraseForm.codGrupo = detail?.codGrupo || selectedGroup.value?.id || ''
   phraseForm.status = Number(detail?.status ?? -1)
   if (!groupOptions.value.length) await loadGroupOptions()
@@ -296,7 +366,7 @@ async function openPhraseEditor(row?: PhraseRow) {
 }
 
 async function savePhrase() {
-  if (!phraseEditorReady.value) return
+  if (!editingHtml.value && !phraseEditorReady.value) return
   if (!phraseForm.codigoFrase.trim()) return void await swal.toast('Preencha Código da frase.', 'warning')
   if (!phraseForm.titulo.trim()) return void await swal.toast('Preencha Título.', 'warning')
   if (!phraseForm.codGrupo) return void await swal.toast('Selecione o grupo.', 'warning')

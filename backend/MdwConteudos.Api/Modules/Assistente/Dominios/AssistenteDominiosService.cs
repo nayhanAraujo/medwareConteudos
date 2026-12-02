@@ -370,10 +370,12 @@ public sealed class AssistenteDominiosService(IAssistantFirebirdConnectionFactor
         }
     }
 
-    private static FraseRequest NormalizeFraseRequest(object request)
+    private static object NormalizeFraseRequest(object request)
     {
-        if (request is not FraseRequest frase) return (FraseRequest)request;
-        return frase with { Frase = RtfAnsiHelper.NormalizeForStorage(frase.Frase) };
+        var frase = (FraseRequest)request;
+        var conteudo = frase.Frase?.TrimStart('\uFEFF', ' ', '\r', '\n', '\t').StartsWith('<') == true
+            ? frase.Frase : RtfAnsiHelper.NormalizeForStorage(frase.Frase);
+        return new { frase.CodGrupo, frase.Codigo, frase.Titulo, frase.Status, Frase = new FirebirdTextBlob(conteudo) };
     }
 
     private static async Task<object> ReadLinks(DbConnection c, string domain, int id, CancellationToken ct)

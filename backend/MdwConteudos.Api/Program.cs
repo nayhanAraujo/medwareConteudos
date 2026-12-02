@@ -138,6 +138,7 @@ builder.Services.AddScoped<ApiScriptOperations>();
 builder.Services.AddScoped<IScriptsWebService, ScriptsWebService>();
 builder.Services.AddScoped<IAgenteWebService, AgenteWebService>();
 builder.Services.AddScoped<IConteudosWebService, ConteudosWebService>();
+builder.Services.AddScoped<ImportacaoBancoFrases>();
 builder.Services.AddScoped<IPaineisWebService, PaineisWebService>();
 builder.Services.AddScoped<IRelatoriosWebService, RelatoriosWebService>();
 builder.Services.AddScoped<IVariaveisWebService, VariaveisWebService>();

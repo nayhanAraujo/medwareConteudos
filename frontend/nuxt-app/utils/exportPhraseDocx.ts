@@ -34,13 +34,15 @@ export async function exportPhraseDocx(phrases: ExportPhrase[]): Promise<Blob> {
         const ansi = value.replace(/[^\x00-\xff]/g, ch => `\\u${ch.charCodeAt(0) > 32767 ? ch.charCodeAt(0) - 65536 : ch.charCodeAt(0)}?`)
         const rtf = new RTFJS.Document(Uint8Array.from(ansi, ch => ch.charCodeAt(0)).buffer)
         container.append(...await rtf.render())
+      } else if (value.trimStart().startsWith('<')) {
+        container.innerHTML = DOMPurify.sanitize(value)
       } else {
         const paragraph = document.createElement('p')
         paragraph.textContent = value
         paragraph.style.whiteSpace = 'pre-wrap'
         container.append(paragraph)
       }
-      if (container.querySelector('img,table,svg,object')) throw new Error('contém elementos não suportados na exportação')
+      if (container.querySelector('img,svg,object')) throw new Error('contém elementos não suportados na exportação')
       const warnings: string[] = []
       const content = htmlToContent(DOMPurify.sanitize(container.innerHTML), { onWarning: warning => warnings.push(JSON.stringify(warning)) })
       if (warnings.length) throw new Error('a formatação contém recursos não suportados pelo conversor DOCX')
