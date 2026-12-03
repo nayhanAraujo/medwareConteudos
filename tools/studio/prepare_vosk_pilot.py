@@ -23,7 +23,7 @@ def main():
     if hashlib.sha256(data).hexdigest() != SOURCE_SHA256:
         raise ValueError("The source checksum differs from the reviewed model.")
     args.output.mkdir(parents=True, exist_ok=True)
-    destination = args.output / "vosk-small-pt-0.3-studio.tar.gz"
+    destination = args.output / "vosk-small-pt-0.3-studio-v2.tar.gz"
     if destination.exists():
         raise FileExistsError(destination)
     # Deterministic archive metadata allows repeated preparation to be verified.
@@ -31,12 +31,24 @@ def main():
         with destination.open("wb") as output:
             with gzip.GzipFile(fileobj=output, filename="", mode="wb", mtime=0) as compressed:
                 with tarfile.open(fileobj=compressed, mode="w") as archive:
+                    directories = set()
                     for member in sorted(source.namelist()):
                         if member.endswith("/"):
                             continue
                         relative = Path(member).parts[1:]
                         if not relative or ".." in relative:
                             raise ValueError("Unexpected archive member")
+                        # The browser extractor persists directory metadata to IDBFS.
+                        # Declare parents before files, including the stripped model root.
+                        for depth in range(len(relative)):
+                            directory = "/".join(("model", *relative[:depth]))
+                            if directory in directories:
+                                continue
+                            info = tarfile.TarInfo(directory + "/")
+                            info.type = tarfile.DIRTYPE
+                            info.mode = 0o755
+                            archive.addfile(info)
+                            directories.add(directory)
                         content = source.read(member)
                         info = tarfile.TarInfo("model/" + "/".join(relative))
                         info.size = len(content)

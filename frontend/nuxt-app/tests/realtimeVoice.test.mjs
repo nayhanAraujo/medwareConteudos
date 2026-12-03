@@ -10,7 +10,7 @@ const source = await readFile(new URL('../composables/useRealtimeVoice.ts', impo
 const code = stripTypeScriptTypes(source.replace(/^import .*$/gm, '').replace('export function', 'function')
   .replace("import('~/utils/studioVoskDetector')", 'loadDetector()'))
 
-function fixture(options, wake = false) {
+function fixture(options, wake = false, loadFails = false) {
   const events = new Map(), calls = []
   let detect, worklet
   const stopTrack = { count:0 }
@@ -44,6 +44,7 @@ function fixture(options, wake = false) {
       disconnect() {}
     },
     loadDetector: async () => ({async createVoskDetector(_, callback) {
+      if (loadFails) throw new Error('Model cache unavailable')
       detect = callback
       return { process() {}, reset() {}, terminate() {} }
     }}),
@@ -52,6 +53,15 @@ function fixture(options, wake = false) {
   const create = new Function(...Object.keys(deps), `${code}; return useRealtimeVoice;`)(...Object.values(deps))
   return { client: create(options), events, calls, store, stopTrack, detect: () => detect(), frame: frame => worklet.port.onmessage({data:frame}) }
 }
+
+test('a model load failure is identified before connecting to the voice server', async () => {
+  const f = fixture(undefined, true, true)
+  await f.client.enableWake()
+  assert.equal(f.client.wakeLoadFailed.value, true)
+  assert.match(f.client.error.value, /pacote Vosk v2/)
+  assert.equal(f.client.wakeState.value, 'off')
+  assert.equal(f.calls.length, 0)
+})
 
 test('temporary selection reaches the hub and the speech turn locks editing until processing settles', async () => {
   const f = fixture({ selection: () => ({revision:0, sectionId:'4', itemId:'8'}) })

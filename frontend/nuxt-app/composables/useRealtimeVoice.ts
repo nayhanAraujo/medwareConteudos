@@ -16,6 +16,7 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
   const starting = ref(false)
   const saving = ref(false)
   const error = ref('')
+  const wakeLoadFailed = ref(false)
   const measureNotice = ref('')
   const speaking = ref(false)
   const processing = ref(false)
@@ -213,6 +214,7 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
   async function start(modeloId: number | null = null, openMicrophone = true) {
     if (starting.value || connected.value || (!store.sessionId && !options?.draftId?.())) return
     starting.value = true; error.value = ''; measureNotice.value = ''; activity.value = []; proposal.value = null
+    wakeLoadFailed.value = false
     activeTools.clear();processing.value=false
     sequence = 0; revision.value = 0; sessionId = options?.draftId?.() ? crypto.randomUUID() : store.sessionId
     const base = String(config.public.apiBase || '').replace(/\/$/, '')
@@ -306,6 +308,8 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
   async function enableWake(modeloId: number | null = null) {
     if (!wakeAvailable || wakeState.value !== 'off' || connected.value || starting.value) return
     wakeState.value = 'initializing'
+    error.value = ''
+    wakeLoadFailed.value = false
     const generation = ++detectorGeneration
     try {
       const { createVoskDetector } = await import('~/utils/studioVoskDetector')
@@ -325,7 +329,8 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
       if (!listening.value) await stop()
     } catch {
       if (generation !== detectorGeneration) return
-      error.value = 'Não foi possível ativar Olá, assistente. Use a ativação manual.'
+      wakeLoadFailed.value = true
+      error.value = 'Não foi possível carregar o modelo de voz. Confira a URL e publique o pacote Vosk v2. Use a ativação manual para continuar.'
       await stop()
     }
   }
@@ -357,5 +362,5 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
   }
   onMounted(() => document.addEventListener('visibilitychange', onVisibilityChange))
   onBeforeUnmount(() => { disposed = true; document.removeEventListener('visibilitychange', onVisibilityChange); void stop() })
-  return { connected, listening, starting, saving, speaking, processing, turnPending, error, measureNotice, activity, proposal, revision, start, pause, listen, stop, confirmSave, setContext, wakeAvailable, wakeState, enableWake }
+  return { connected, listening, starting, saving, speaking, processing, turnPending, error, wakeLoadFailed, measureNotice, activity, proposal, revision, start, pause, listen, stop, confirmSave, setContext, wakeAvailable, wakeState, enableWake }
 }

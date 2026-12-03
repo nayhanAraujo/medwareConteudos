@@ -179,11 +179,15 @@ python tools/studio/prepare_vosk_pilot.py --output C:\Temp\studio-vosk-pilot
 ```
 
 O script verifica o SHA-256 do ZIP oficial e gera o arquivo
-vosk-small-pt-0.3-studio.tar.gz e manifest.json com origem, licença e hashes.
+vosk-small-pt-0.3-studio-v2.tar.gz e manifest.json com origem, licença e hashes.
 O pacote ZIP oficial tem SHA-256
 6e1ce909032e1afa7a88e68a3d628ecafff302bdf195befab308826c395e93b7.
 O arquivo preparado tem SHA-256
-7f895ab59b8ab883a0770aa08239053f29f805607b00ca98dd9335a4d8f07ae4.
+2a24dba5090c63dc323c7b100debee17e1c8d0d04a6c285d0900c433eae8f5b6.
+
+O pacote v2 inclui os diretórios antes dos arquivos no TAR, necessários
+para persistência no cache do navegador. Publique a nova URL v2 para
+evitar reutilizar o cache de pacotes antigos que falharam nessa etapa.
 
 Sirva o .tar.gz como arquivo estático no mesmo domínio do Studio, em um caminho
 versionado, preservado pelo deploy. Use application/gzip no IIS.
