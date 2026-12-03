@@ -30,10 +30,12 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
   let wakeQueue: ArrayBuffer[] = []
   let wakeTimer: ReturnType<typeof setTimeout> | undefined
   let wakePump: ReturnType<typeof setTimeout> | undefined
-  let wakeStarted = false
-  let wakeOnly = false
+  const wakeNotice = ref('')
+  let wakeTurnId = ''
+  let wakeTurnSequence = 0
+  let wakeInputClosed = false
+  const wakeTurns = new Map<string, { kind?: 'greeting' | 'instruction'; ended: boolean; settled: boolean; windowOpened?: boolean }>()
   let wakeDraining = false
-  let wakeDeadline = 0
   const activeTools = new Set<string>()
   const revision = ref(0)
   const activity = ref<string[]>([])
@@ -73,9 +75,9 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
   function waiting() {
     clearTimeout(wakeTimer)
     clearTimeout(wakePump)
-    wakeStarted = false
-    wakeOnly = false
-    wakeDeadline = 0
+    wakeTurnId = ''
+    wakeInputClosed = false
+    wakeTurns.clear()
     wakeDraining = false
     wakeQueue = []
     wakeBuffer = []
@@ -95,7 +97,7 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
   }
 
   function drainWakeQueue() {
-    if (wakeState.value !== 'command') return
+    if (wakeState.value !== 'command' && wakeState.value !== 'processing') return
     while (wakeQueue.length && inFlight < 8) audio(wakeQueue.shift()!)
     if (wakeQueue.length) wakePump = setTimeout(drainWakeQueue, 12)
     else wakeDraining = false
@@ -109,7 +111,8 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
     }
     wakeQueue = wakeBuffer.splice(0)
     wakeState.value = 'command'
-    wakeDeadline = Date.now() + 5000
+    wakeNotice.value = ''
+    wakeInputClosed = false
     wakeDraining = true
     const generation = detectorGeneration
     try {
@@ -118,12 +121,48 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
       if (generation !== detectorGeneration || wakeState.value !== 'command') return
       detector?.reset()
       drainWakeQueue()
-      wakeTimer = setTimeout(() => {
-        if (!wakeStarted) waiting()
-      }, Math.max(0, wakeDeadline - Date.now()))
+      openWakeWindow()
     } catch {
       waiting()
       error.value = 'O alvo mudou. Selecione novamente e diga Olá, assistente.'
+    }
+  }
+
+  function openWakeWindow() {
+    clearTimeout(wakeTimer)
+    wakeState.value = 'command'
+    wakeInputClosed = false
+    wakeTimer = setTimeout(() => {
+      if (!detector) return
+      waiting()
+      turnPending.value = false
+      wakeNotice.value = 'Não ouvi uma instrução. Diga “Olá, assistente” para tentar novamente.'
+    }, 8000)
+  }
+
+  function wakeTurn(id: string) {
+    let turn = wakeTurns.get(id)
+    if (!turn) {
+      turn = { ended:false, settled:false }
+      wakeTurns.set(id, turn)
+    }
+    return turn
+  }
+
+  function finishWakeTurn(id: string) {
+    const turn = wakeTurns.get(id)
+    if (!turn || !detector || !['command', 'processing'].includes(wakeState.value)) return
+    if (turn.kind === 'instruction' && turn.ended && id === wakeTurnId) {
+      wakeInputClosed = true
+      wakeState.value = 'processing'
+    }
+    if (turn.kind === 'greeting' && turn.ended && id === wakeTurnId && !turn.windowOpened) {
+      turn.windowOpened = true
+      turnPending.value = false
+      openWakeWindow()
+    } else if (turn.kind === 'instruction' && turn.settled && turn.ended && id === wakeTurnId) {
+      turnPending.value = false
+      waiting()
     }
   }
 
@@ -135,17 +174,14 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
       return
     }
     if (wakeState.value === 'off') { audio(frame); return }
-    if (wakeState.value === 'command') {
+    if (wakeState.value === 'command' || (wakeState.value === 'processing' && !wakeInputClosed)) {
       if (wakeDraining) {
         if (wakeQueue.length >= 75) { error.value = 'O envio da instrução atrasou.'; void stop(); return }
         wakeQueue.push(frame)
       } else audio(frame)
       return
     }
-    if (wakeState.value === 'processing') {
-      if (Date.now() < wakeDeadline) bufferWakeFrame(wakeBuffer, frame)
-      return
-    }
+    if (wakeState.value === 'processing') return
     if (wakeState.value !== 'waiting' || !detector) return
     if (options?.wakeBlocked?.() || proposal.value) {
       wakeBuffer = []
@@ -244,34 +280,45 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
       if (!belongs(e)) return
       speaking.value = e.speaking
       if (e.speaking) turnPending.value = true
-      if (wakeState.value !== 'command') return
-      if (e.speaking) wakeStarted = true
-      else if (wakeStarted) {
-        clearTimeout(wakePump)
-        wakeQueue = []
-        wakeDraining = false
-        wakeState.value = 'processing'
+      if (!detector || !['command', 'processing'].includes(wakeState.value)) return
+      if (e.speaking) {
+        wakeTurnId = e.turnId || 'speech-' + ++wakeTurnSequence
+        wakeTurn(wakeTurnId)
+        clearTimeout(wakeTimer)
+      } else {
+        const id = e.turnId || wakeTurnId
+        wakeTurn(id).ended = true
+        // Bound a stalled provider event without shortening the spoken instruction.
+        if (id === wakeTurnId) {
+          clearTimeout(wakeTimer)
+          wakeTimer = setTimeout(() => {
+            if (!detector) return
+            waiting()
+            turnPending.value = false
+            wakeNotice.value = 'A instrução demorou para ser confirmada. Confira o modelo antes de tentar novamente.'
+          }, 30000)
+        }
+        finishWakeTurn(id)
       }
     })
     hub.on('TurnSettled', e => {
       if (!belongs(e)) return
-      if (!speaking.value) turnPending.value = false
-      if (wakeState.value !== 'processing') return
-      if (wakeOnly && Date.now() < wakeDeadline) {
-        wakeOnly = false
-        wakeStarted = false
-        wakeState.value = 'command'
-        wakeQueue = wakeBuffer.splice(0)
-        wakeDraining = true
-        drainWakeQueue()
-        clearTimeout(wakeTimer)
-        wakeTimer = setTimeout(() => { if (!wakeStarted) waiting() }, Math.max(0, wakeDeadline - Date.now()))
-      } else waiting()
+      if (!detector) { if (!speaking.value) turnPending.value = false; return }
+      const id = e.turnId || wakeTurnId
+      wakeTurn(id).settled = true
+      finishWakeTurn(id)
     })
     hub.on('ChoiceRequested', e => { if (belongs(e)) { turnPending.value = false; measureNotice.value = ''; if (e.draft) options?.onDraft?.(e.draft, false); options?.onChoice?.(e); if (detector) waiting() } })
     hub.on('Transcript', e => {
       if (!belongs(e)) return
-      if (detector) wakeOnly = isWakePhraseOnly(e.text)
+      if (detector && ['command','processing'].includes(wakeState.value)) {
+        const id = e.turnId || wakeTurnId
+        const turn = wakeTurn(id)
+        if (!turn.kind) {
+          turn.kind = isWakePhraseOnly(e.text) ? 'greeting' : 'instruction'
+          finishWakeTurn(id)
+        }
+      }
       store.addHistory({ at: new Date().toISOString(), transcript: e.text, sttSource: 'server', summary: 'Fala recebida em tempo real' })
     })
     hub.on('ToolStarted', e => { if (belongs(e)) {activeTools.add(e.callId);processing.value=true;note(`Aplicando: ${actionName(e.name)}`)} })
@@ -293,7 +340,7 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
     try {
       await hub.start()
       if (disposed) { await hub.stop(); return }
-      await hub.invoke('StartSession', { sessionId, modeloId, rascunhoId: options?.draftId?.() || null, interactiveChoices: options?.interactiveChoices === true })
+      await hub.invoke('StartSession', { sessionId, modeloId, rascunhoId: options?.draftId?.() || null, interactiveChoices: options?.interactiveChoices === true, wakeMode: wakeState.value !== 'off' })
       if (connection !== hub || disposed) return
       if (!connected.value) throw new Error('A sessão não confirmou sua configuração.')
       const selection = options?.selection?.()
@@ -310,6 +357,7 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
     wakeState.value = 'initializing'
     error.value = ''
     wakeLoadFailed.value = false
+    wakeNotice.value = ''
     const generation = ++detectorGeneration
     try {
       const { createVoskDetector } = await import('~/utils/studioVoskDetector')
@@ -362,5 +410,5 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
   }
   onMounted(() => document.addEventListener('visibilitychange', onVisibilityChange))
   onBeforeUnmount(() => { disposed = true; document.removeEventListener('visibilitychange', onVisibilityChange); void stop() })
-  return { connected, listening, starting, saving, speaking, processing, turnPending, error, wakeLoadFailed, measureNotice, activity, proposal, revision, start, pause, listen, stop, confirmSave, setContext, wakeAvailable, wakeState, enableWake }
+  return { connected, listening, starting, saving, speaking, processing, turnPending, error, wakeLoadFailed, measureNotice, activity, proposal, revision, start, pause, listen, stop, confirmSave, setContext, wakeAvailable, wakeState, wakeNotice, enableWake }
 }

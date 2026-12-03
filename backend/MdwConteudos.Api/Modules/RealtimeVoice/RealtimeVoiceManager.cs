@@ -33,6 +33,12 @@ public sealed class RealtimeVoiceManager(
     public async Task StartAsync(string connection, ClaimsPrincipal user, RealtimeStart request)
     {
         var config = options.Value;
+        if (request.WakeMode)
+            config = new RealtimeVoiceOptions {
+                Enabled = config.Enabled, ApiKey = config.ApiKey, Model = config.Model,
+                MaxSessions = config.MaxSessions, MaxSessionMinutes = config.MaxSessionMinutes,
+                SilenceDurationMs = 1500
+            };
         if (!config.Enabled) throw new HubException("Voz em tempo real desabilitada no servidor.");
         var key = string.IsNullOrWhiteSpace(config.ApiKey) ? Environment.GetEnvironmentVariable("XAI_API_KEY") : config.ApiKey;
         if (string.IsNullOrWhiteSpace(key)) throw new HubException("A integração xAI não está configurada no servidor.");

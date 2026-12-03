@@ -19,6 +19,26 @@ namespace ConversorHtml.Tests;
 public class RealtimeVoiceProtocolTests
 {
     [Fact]
+    public async Task DelayedGreetingTranscriptKeepsItsOriginalTurn()
+    {
+        await using var fixture = new Fixture();
+        await fixture.Start();
+        fixture.Wire.Push(new { type = "input_audio_buffer.speech_started", item_id = "greeting" });
+        fixture.Wire.Push(new { type = "input_audio_buffer.speech_stopped", item_id = "greeting" });
+        fixture.Wire.Push(new { type = "response.created", response = new { id = "greeting-response" } });
+        fixture.Wire.Push(new { type = "response.done", response = new { id = "greeting-response", status = "completed" } });
+        fixture.Wire.Push(new { type = "input_audio_buffer.speech_started", item_id = "instruction" });
+        fixture.Wire.Push(new { type = "conversation.item.input_audio_transcription.completed", item_id = "greeting", transcript = "Olá, assistente" });
+        await fixture.Wait(() => fixture.Events.Any(e => e.Name == "Transcript"));
+        var greeting = fixture.Events.First(e => e.Name == "SpeechState").Payload.GetProperty("turnId").GetString();
+        var transcript = fixture.Events.Single(e => e.Name == "Transcript").Payload.GetProperty("turnId").GetString();
+        var settled = fixture.Events.Single(e => e.Name == "TurnSettled").Payload.GetProperty("turnId").GetString();
+        Assert.Equal(greeting, transcript);
+        Assert.Equal(greeting, settled);
+        Assert.NotEqual(greeting, fixture.Events.Last(e => e.Name == "SpeechState").Payload.GetProperty("turnId").GetString());
+    }
+
+    [Fact]
     public async Task TemporaryTurnKeepsSelectionCapturedAtSpeechStart()
     {
         await using var fixture = new Fixture();

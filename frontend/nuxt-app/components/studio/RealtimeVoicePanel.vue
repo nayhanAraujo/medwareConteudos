@@ -4,7 +4,7 @@ import type { CampoScript } from '~/types/voice'
 import type {StudioVariable} from '~/types/studioDraft'
 const props = defineProps<{ friendly?: boolean; awaitingChoice?: boolean; sectionName?: string; itemName?: string; audioSuspended?: boolean; catalog?: StudioVariable[]; draftId?: string; context?: { revision: number; sectionId: string | null; itemId: string | null } }>()
 const emit = defineEmits<{ normality:[text:string]; active: [value: boolean]; mutating: [value: boolean]; updated: [draft: any, applied: boolean]; temporaryChange: [before: CampoScript[]]; choice: [choice: any]; blocked: [block:any]; fallback: [] }>()
-const { connected, listening, starting, saving, speaking, processing, turnPending, error, wakeLoadFailed, measureNotice, activity, proposal, start, pause, listen, stop, confirmSave, setContext, wakeAvailable, wakeState, enableWake } = useRealtimeVoice({ interactiveChoices: props.friendly, onNormality:text=>emit("normality",text), draftId: () => props.draftId, onDraft: (draft, applied) => emit('updated', draft, applied), onTemporaryChange: before => emit('temporaryChange', before), onChoice: choice => emit('choice', choice), onBlocked: block=>emit('blocked',block), summarize: (name,result)=>props.friendly ? studioActionSummary(name,result,props.catalog) : '', selection: () => props.context, audioSuspended: () => !!props.audioSuspended, wakeBlocked: () => !!props.awaitingChoice })
+const { connected, listening, starting, saving, speaking, processing, turnPending, error, wakeLoadFailed, measureNotice, activity, proposal, start, pause, listen, stop, confirmSave, setContext, wakeAvailable, wakeState, wakeNotice, enableWake } = useRealtimeVoice({ interactiveChoices: props.friendly, onNormality:text=>emit("normality",text), draftId: () => props.draftId, onDraft: (draft, applied) => emit('updated', draft, applied), onTemporaryChange: before => emit('temporaryChange', before), onChoice: choice => emit('choice', choice), onBlocked: block=>emit('blocked',block), summarize: (name,result)=>props.friendly ? studioActionSummary(name,result,props.catalog) : '', selection: () => props.context, audioSuspended: () => !!props.audioSuspended, wakeBlocked: () => !!props.awaitingChoice })
 const status = computed(() => {
   if (wakeState.value === 'initializing') return 'Carregando modelo de voz para Olá, assistente'
   if (starting.value) return 'Conectando'
@@ -12,7 +12,7 @@ const status = computed(() => {
   if (props.awaitingChoice) return 'Aguardando sua escolha'
   if (processing.value || wakeState.value === 'processing') return 'Aplicando alteração'
   if (wakeState.value === 'waiting') return 'Aguardando “Olá, assistente”'
-  if (wakeState.value === 'command') return 'Ouvindo instrução'
+  if (wakeState.value === 'command') return 'Pode falar sua alteração'
   return connected.value ? (listening.value ? 'Ouvindo' : 'Microfone pausado') : 'Pronto para ouvir'
 })
 async function fallback(){await stop();emit('fallback')}
@@ -61,6 +61,7 @@ onMounted(async () => {
     </div>
     <p v-if="connected && !friendly" role="status" class="mt-3 text-sm text-ds-text">{{ speaking ? 'Ouvindo sua fala…' : listening ? 'Microfone aberto — aguardando fala' : 'Microfone pausado' }}</p>
     <p v-if="measureNotice && !awaitingChoice" role="alert" class="mt-3 rounded border border-amber-500 p-3 text-sm">{{ measureNotice }}</p>
+    <p v-if="wakeNotice" role="status" class="mt-3 text-sm">{{ wakeNotice }}</p>
     <StudioVoiceTips />
     <p v-if="error" role="alert" class="mt-3 text-sm text-ds-danger">{{ error }}</p>
     <button v-if="friendly && error" class="mt-3 rounded border border-ds-divider p-2" @click="fallback">Usar gravação por etapas</button>

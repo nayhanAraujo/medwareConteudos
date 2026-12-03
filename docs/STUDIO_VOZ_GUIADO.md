@@ -243,3 +243,21 @@ integração. O corpus de vozes reais continua pendente. Mantenha a flag false e
 Fontes do modelo e licença estão em https://alphacephei.com/vosk/models.
 A adaptação é descrita em https://alphacephei.com/vosk/adaptation.
 A biblioteca Web é https://github.com/ccoreilly/vosk-browser.
+
+### Janela de instrução após a ativação
+
+Depois de “Olá, assistente”, o painel mostra **Pode falar sua alteração**.
+A identificação da saudação abre uma janela completa de oito segundos para
+começar o comando. Enquanto há fala, essa contagem fica suspensa. O modo
+de palavra-chave usa pausa de 1,5 segundo no VAD para concluir a instrução.
+
+O áudio continua sendo encaminhado enquanto a transcrição da saudação é
+identificada. Os eventos de fala, transcrição e conclusão carregam o mesmo
+turnId para impedir que a resposta da saudação encerre uma instrução posterior.
+Se a janela acabar sem comando, o painel explica que nenhuma instrução foi
+ouvida e volta a aguardar a expressão, mantendo o detector e o microfone ativos.
+
+Para testar, diga a saudação, aguarde dois a seis segundos e dê uma instrução.
+Repita falando saudação e instrução sem pausa, e com a rede mais lenta.
+Confira que uma fala atrasada não fecha a escuta da seguinte. Teste também
+aguardar mais de oito segundos sem falar e ativar novamente.

@@ -54,6 +54,7 @@ public sealed class RealtimeVoiceSession
     private Turn _turn = new(Guid.NewGuid().ToString(), null);
     private Turn? _continuation;
     private readonly Dictionary<string, Turn> _responseTurns = [];
+    private readonly Dictionary<string, string> _speechTurns = [];
     private string[] _keyterms = ["superfície corporal", "átrio esquerdo", "septo", "ventrículo", "normalidade", "aorta"];
     private string _expectedJson;
     private long _sequence = -1;
@@ -279,12 +280,23 @@ public sealed class RealtimeVoiceSession
                     lock (_gate)
                     {
                         _turn = new(Guid.NewGuid().ToString(), _selection);
+                        if (e.TryGetProperty("item_id", out var inputId))
+                        {
+                            if (_speechTurns.Count >= 512) _speechTurns.Remove(_speechTurns.Keys.First());
+                            _speechTurns[inputId.GetString()!] = _turn.Group;
+                        }
                     }
                 }
-                await _emit("SpeechState", new { sessionId = Id, speaking = type.EndsWith("started") });
+                var turnId = e.TryGetProperty("item_id", out var speechId)
+                    ? _speechTurns.GetValueOrDefault(speechId.GetString()!, _turn.Group) : _turn.Group;
+                await _emit("SpeechState", new { sessionId = Id, turnId, speaking = type.EndsWith("started") });
             }
             else if (type == "conversation.item.input_audio_transcription.completed")
-                await _emit("Transcript", new { sessionId = Id, text = e.GetProperty("transcript").GetString() });
+            {
+                var turnId = e.TryGetProperty("item_id", out var inputId)
+                    ? _speechTurns.GetValueOrDefault(inputId.GetString()!, _turn.Group) : _turn.Group;
+                await _emit("Transcript", new { sessionId = Id, turnId, text = e.GetProperty("transcript").GetString() });
+            }
             else if (type == "response.created")
             {
                 lock (_gate)
@@ -301,9 +313,11 @@ public sealed class RealtimeVoiceSession
                 var response = e.GetProperty("response");
                 var id = response.GetProperty("id").GetString()!;
                 bool hasTools;
+                string turnId;
                 lock (_gate)
                 {
                     _responseActive = false;
+                    turnId = _responseTurns.GetValueOrDefault(id, _turn).Group;
                     _responseTurns.Remove(id);
                     hasTools = _batches.TryGetValue(id, out var batch);
                     if (batch is not null)
@@ -314,7 +328,7 @@ public sealed class RealtimeVoiceSession
                     ContinueReadyBatches();
                 }
                 if (!hasTools)
-                    await _emit("TurnSettled", new { sessionId = Id });
+                    await _emit("TurnSettled", new { sessionId = Id, turnId });
             }
             else if (type is "response.output_audio.delta" or "response.audio.delta")
             {

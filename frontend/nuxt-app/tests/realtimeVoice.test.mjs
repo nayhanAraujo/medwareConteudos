@@ -10,7 +10,7 @@ const source = await readFile(new URL('../composables/useRealtimeVoice.ts', impo
 const code = stripTypeScriptTypes(source.replace(/^import .*$/gm, '').replace('export function', 'function')
   .replace("import('~/utils/studioVoskDetector')", 'loadDetector()'))
 
-function fixture(options, wake = false, loadFails = false) {
+function fixture(options, wake = false, loadFails = false, clock = {}) {
   const events = new Map(), calls = []
   let detect, worklet
   const stopTrack = { count:0 }
@@ -25,6 +25,7 @@ function fixture(options, wake = false, loadFails = false) {
     }
   }
   const deps = {
+    ...clock,
     ref, useRuntimeConfig: () => ({ public: { apiBase: '/api-dotnet', studioWakeEnabled:wake,
       studioWakeModel:'/test.tar.gz' } }), useAuthStore: () => ({ token: 'test-token' }),
     useVoiceSessionStore: () => store, onMounted() {}, onBeforeUnmount() {}, HttpTransportType: { WebSockets: 1 }, LogLevel: { None: 6 },
@@ -82,16 +83,81 @@ test('Olá, assistente sends no audio while waiting, forwards buffered frames in
   for (const marker of [1,2]) f.frame(new Int16Array(960).fill(marker).buffer)
   assert.equal(f.calls.filter(c => c.name === 'AppendAudio').length, 0)
   f.detect()
+  assert.equal(f.calls.find(c=>c.name==='StartSession').value.wakeMode,true)
   f.frame(new Int16Array(960).fill(3).buffer)
   assert.deepEqual(f.calls.filter(c => c.name === 'AppendAudio').map(c => [
     c.value.sequence, atob(c.value.audio).charCodeAt(0)
   ]), [[0,1],[1,2],[2,3]])
   f.events.get('SpeechState')({sessionId:'draft-1', speaking:true})
   f.events.get('SpeechState')({sessionId:'draft-1', speaking:false})
+  f.events.get('Transcript')({sessionId:'draft-1', text:'Mova Peso para Dados do paciente.'})
   f.events.get('TurnSettled')({sessionId:'draft-1'})
   assert.equal(f.client.wakeState.value, 'waiting')
   await f.client.stop()
   assert.equal(f.stopTrack.count, 1)
+})
+
+test('late greeting transcription keeps every audio frame and restarts an eight second window', async () => {
+  const timers = new Map()
+  let next = 0
+  const fakeClock = {
+    setTimeout(callback, delay) { timers.set(++next, {callback, delay}); return next },
+    clearTimeout(id) { timers.delete(id) }
+  }
+  const f = fixture(undefined, true, false, fakeClock)
+  await f.client.enableWake()
+  f.detect()
+  assert.equal([...timers.values()].at(-1).delay,8000)
+  const emit = (name, data) => f.events.get(name)({sessionId:'draft-1', ...data})
+  emit('SpeechState',{turnId:'hello', speaking:true})
+  emit('SpeechState',{turnId:'hello', speaking:false})
+  emit('TurnSettled',{turnId:'hello'})
+  for(let i=0;i<40;i++) {
+    f.frame(new Int16Array(960).fill(i).buffer)
+    await Promise.resolve()
+    await Promise.resolve()
+  }
+  assert.equal(f.calls.filter(c=>c.name==='AppendAudio').length,40)
+  assert.equal(f.client.wakeState.value,'command')
+  emit('Transcript',{turnId:'hello',text:'Olá, assistente!'})
+  const windowId=next
+  assert.equal(timers.get(windowId).delay,8000)
+  emit('TurnSettled',{turnId:'hello'})
+  assert.equal(next,windowId)
+  // A delayed response from the greeting cannot close a newer instruction.
+  emit('SpeechState',{turnId:'command',speaking:true})
+  assert.equal(timers.size,0)
+  emit('TurnSettled',{turnId:'hello'})
+  assert.equal(f.client.wakeState.value,'command')
+  emit('Transcript',{turnId:'command',text:'Mova Peso para Dados.'})
+  emit('SpeechState',{turnId:'command',speaking:false})
+  assert.equal(f.client.wakeState.value,'processing')
+  emit('TurnSettled',{turnId:'command'})
+  assert.equal(f.client.wakeState.value,'waiting')
+  assert.equal(f.client.connected.value,true)
+  await f.client.stop()
+  assert.equal(timers.size,0)
+})
+
+test('an unused window returns to keyword waiting without disconnecting', async () => {
+  const timers = new Map()
+  let next=0
+  const f = fixture(undefined,true,false,{
+    setTimeout(callback, delay) { timers.set(++next,{callback,delay});return next },
+    clearTimeout(id) {timers.delete(id)}
+  })
+  await f.client.enableWake()
+  f.detect()
+  const window=[...timers.values()].find(t=>t.delay===8000)
+  assert.ok(window)
+  window.callback()
+  assert.equal(f.client.connected.value,true)
+  assert.equal(f.client.wakeState.value,'waiting')
+  assert.match(f.client.wakeNotice.value,/Não ouvi uma instrução/)
+  f.detect()
+  assert.equal(f.client.wakeNotice.value,'')
+  assert.equal(f.client.wakeState.value,'command')
+  await f.client.stop()
 })
 
 test('saying only Olá assistente leaves time for the following instruction', async () => {
