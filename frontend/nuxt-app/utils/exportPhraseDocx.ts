@@ -2,6 +2,7 @@ import { Document, Packer } from 'docx'
 import { htmlToContent } from 'docx/html'
 import DOMPurify from 'dompurify'
 import { zipSync } from 'fflate'
+import { preparePhraseRtf, restorePhraseRtfTables } from './phraseRtfTable'
 
 export interface ExportPhrase { id: number; codigoFrase?: string; titulo?: string; frase?: string }
 
@@ -30,10 +31,11 @@ export async function exportPhraseDocx(phrases: ExportPhrase[]): Promise<Blob> {
       const value = phrase.frase || ''
       const container = document.createElement('div')
       if (/^\s*\{\\rtf/i.test(value)) {
-        if (/\\(?:pict|object|trowd)\b/.test(value)) throw new Error('contém imagens ou tabelas, ainda não suportadas na exportação')
-        const ansi = value.replace(/[^\x00-\xff]/g, ch => `\\u${ch.charCodeAt(0) > 32767 ? ch.charCodeAt(0) - 65536 : ch.charCodeAt(0)}?`)
+        const prepared = preparePhraseRtf(value)
+        const ansi = prepared.source.replace(/[^\x00-\xff]/g, ch => `\\u${ch.charCodeAt(0) > 32767 ? ch.charCodeAt(0) - 65536 : ch.charCodeAt(0)}?`)
         const rtf = new RTFJS.Document(Uint8Array.from(ansi, ch => ch.charCodeAt(0)).buffer)
         container.append(...await rtf.render())
+        restorePhraseRtfTables(container, prepared)
       } else if (value.trimStart().startsWith('<')) {
         container.innerHTML = DOMPurify.sanitize(value)
       } else {

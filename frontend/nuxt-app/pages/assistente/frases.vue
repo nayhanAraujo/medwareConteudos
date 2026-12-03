@@ -3,7 +3,7 @@
     <DsPageHeader title="Banco de frases" subtitle="Banco de frases organizado por grupos" icon="chat-left-text">
       <template #actions>
         <DsButton variant="secondary" size="sm" to="/assistente">Voltar</DsButton>
-        <DsButton v-if="selectedGroup" variant="secondary" size="sm" icon="file-earmark-word" :loading="exporting" :disabled="loadingPhrases" @click="exportGroupDocx">Exportar DOCX em ZIP</DsButton>
+        <DsButton v-if="selectedGroup" variant="secondary" size="sm" icon="file-earmark-word" :disabled="loadingPhrases || exportModal" @click="openExport">Exportar DOCX em ZIP</DsButton>
         <DsButton v-if="selectedGroup && canImportReferences" variant="secondary" size="sm" icon="database-down" :loading="loadingReferences" @click="openReferenceImport">Importar de Referências</DsButton>
         <DsButton v-if="auth.isAdmin" variant="success" size="sm" icon="folder-plus" @click="openGroupEditor()">Novo grupo</DsButton>
         <DsButton v-if="auth.isAdmin && selectedGroup" variant="success" size="sm" icon="plus-lg" @click="openPhraseEditor()">Nova frase</DsButton>
@@ -135,6 +135,31 @@
       </template>
     </DsModal>
 
+    <DsModal v-model="exportModal" title="Exportar frases em DOCX" size="lg" :close-on-backdrop="!exporting">
+      <p class="mb-3 text-sm text-gray-600">{{ exportGroup?.nome }}</p>
+      <p v-if="loadingExport" role="status" class="text-sm text-gray-600">Carregando frases do grupo...</p>
+      <DsAlert v-else-if="exportError && !exportPhrases.length" variant="error">{{ exportError }}</DsAlert>
+      <p v-else-if="!exportPhrases.length" class="text-sm text-gray-600">Este grupo não possui frases.</p>
+      <div v-else>
+        <DsAlert v-if="exportError" variant="error" class="mb-3">{{ exportError }}</DsAlert>
+        <fieldset :disabled="exporting">
+          <label class="flex items-center gap-2 border-b border-gray-200 pb-3 text-sm font-semibold">
+            <input type="checkbox" :checked="selectedExportIds.length === exportPhrases.length" :indeterminate="selectedExportIds.length > 0 && selectedExportIds.length < exportPhrases.length" @change="selectAllExport">
+            Selecionar todas
+          </label>
+          <label v-for="phrase in exportPhrases" :key="phrase.id" class="flex items-center gap-2 border-b border-gray-100 py-2 text-sm">
+            <input v-model="selectedExportIds" type="checkbox" :value="phrase.id">
+            <span>{{ phrase.codigoFrase || phrase.id }} · {{ phrase.titulo || 'Frase sem título' }}</span>
+          </label>
+        </fieldset>
+        <p role="status" class="mt-3 text-sm text-gray-600">{{ selectedExportIds.length }} de {{ exportPhrases.length }} selecionadas</p>
+      </div>
+      <template #footer>
+        <DsButton variant="secondary" :disabled="exporting" @click="exportModal = false">Cancelar</DsButton>
+        <DsButton :loading="exporting" :disabled="loadingExport || !selectedExportIds.length" @click="exportGroupDocx">Baixar ZIP</DsButton>
+      </template>
+    </DsModal>
+
     <DsModal v-model="referenceModal" title="Importar frases de Referências">
       <div class="space-y-4">
         <p>Grupo de destino no Assistente <strong>{{ referenceTarget?.nome }}</strong></p>
@@ -201,6 +226,13 @@ const loadingGroups = ref(false)
 const loadingPhrases = ref(false)
 const saving = ref(false)
 const exporting = ref(false)
+const exportModal = ref(false)
+const loadingExport = ref(false)
+const exportError = ref('')
+const exportGroup = ref<GroupRow | null>(null)
+const exportPhrases = shallowRef<PhraseRow[]>([])
+const selectedExportIds = ref<number[]>([])
+let exportRequest = 0
 const error = ref('')
 const phraseModal = ref(false)
 const groupModal = ref(false)
@@ -261,30 +293,62 @@ async function importReferenceGroup() {
   }
 }
 
-async function exportGroupDocx() {
+async function openExport() {
   if (!selectedGroup.value || exporting.value) return
-  const group = { ...selectedGroup.value }
-  exporting.value = true
+  const group = selectedGroup.value
+  const request = ++exportRequest
+  exportGroup.value = group
+  exportPhrases.value = []
+  selectedExportIds.value = []
+  exportError.value = ''
+  loadingExport.value = true
+  exportModal.value = true
   try {
-    const all: PhraseRow[] = []
-    let currentPage = 1
-    while (true) {
+    const all = new Map<number, PhraseRow>()
+    for (let currentPage = 1; exportModal.value && request === exportRequest; currentPage++) {
       const result = await api.list<PhraseRow>('frases', currentPage, 100, '', { groupId: group.id })
-      all.push(...result.items)
-      if (all.length >= result.total) break
-      if (!result.items.length) throw new Error('A lista de frases mudou durante a exportação. Tente novamente.')
-      currentPage++
+      if (!exportModal.value || request !== exportRequest) return
+      const previousSize = all.size
+      for (const phrase of result.items) all.set(phrase.id, phrase)
+      if (all.size === result.total) {
+        exportPhrases.value = [...all.values()]
+        return
+      }
+      if (all.size <= previousSize || all.size > result.total) throw new Error('A lista de frases mudou. Abra a seleção novamente.')
     }
+  } catch (reason) {
+    if (request === exportRequest) exportError.value = message(reason)
+  } finally {
+    if (request === exportRequest) loadingExport.value = false
+  }
+}
+
+function selectAllExport(event: Event) {
+  selectedExportIds.value = (event.target as HTMLInputElement).checked ? exportPhrases.value.map(phrase => phrase.id) : []
+}
+
+async function exportGroupDocx() {
+  const group = exportGroup.value
+  if (!group || exporting.value || !selectedExportIds.value.length) return
+  const selected = new Set(selectedExportIds.value)
+  const rows = exportPhrases.value.filter(phrase => selected.has(phrase.id))
+  exporting.value = true
+  exportError.value = ''
+  try {
     const { exportPhraseDocxZip } = await import('~/utils/exportPhraseDocx')
-    const blob = await exportPhraseDocxZip(all)
+    const blob = await exportPhraseDocxZip(rows)
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
     link.download = `${group.nome.replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').trim() || 'Frases'}.zip`
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 10000)
-    await swal.toast(`${all.length} documentos DOCX exportados em ZIP.`)
-  } catch (reason) { await swal.toast(message(reason), 'error') }
+    exportModal.value = false
+    await swal.toast(`${rows.length} documento(s) DOCX exportado(s) em ZIP.`)
+  } catch (reason) {
+    exportError.value = message(reason)
+    exportModal.value = true
+  }
   finally { exporting.value = false }
 }
 const parentGroupOptions = computed(() => groupOptions.value.filter(group => group.id !== groupForm.id))
