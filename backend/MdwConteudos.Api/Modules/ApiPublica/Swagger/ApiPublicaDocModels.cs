@@ -19,6 +19,35 @@ public record ApiListDoc<T>(
     [property: JsonPropertyName("total")] int Total,
     [property: JsonPropertyName("timestamp")] string Timestamp);
 
+public record BancoFrasesPageDoc<T>(
+    [property: JsonPropertyName("success")] bool Success,
+    [property: JsonPropertyName("data")] List<T> Data,
+    [property: JsonPropertyName("total")] int Total,
+    [property: JsonPropertyName("page")] int Page,
+    [property: JsonPropertyName("pageSize")] int PageSize,
+    [property: JsonPropertyName("totalPages")] int TotalPages,
+    [property: JsonPropertyName("timestamp")] string Timestamp);
+
+public record BancoFrasesDetailDoc<T>(
+    [property: JsonPropertyName("success")] bool Success,
+    [property: JsonPropertyName("data")] T Data,
+    [property: JsonPropertyName("timestamp")] string Timestamp);
+
+public record GrupoFraseItemDoc(
+    [property: JsonPropertyName("codgrupo")] int CodGrupo,
+    [property: JsonPropertyName("codgrupopai")] int? CodGrupoPai,
+    [property: JsonPropertyName("nome")] string? Nome,
+    [property: JsonPropertyName("status")] int? Status);
+
+public record FraseItemDoc(
+    [property: JsonPropertyName("codfrase")] int CodFrase,
+    [property: JsonPropertyName("codgrupo")] int? CodGrupo,
+    [property: JsonPropertyName("codigo")] string? Codigo,
+    [property: JsonPropertyName("titulo")] string? Titulo,
+    [property: JsonPropertyName("conteudo")] string? Conteudo,
+    [property: JsonPropertyName("formato")] string? Formato,
+    [property: JsonPropertyName("status")] int? Status);
+
 public record TokenSuccessDoc(
     [property: JsonPropertyName("success")] bool Success,
     [property: JsonPropertyName("token")] string Token,

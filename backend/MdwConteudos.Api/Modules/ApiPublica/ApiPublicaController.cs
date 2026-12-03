@@ -6,7 +6,7 @@ namespace MdwConteudos.Api.Modules.ApiPublica;
 
 [ApiController]
 [SwaggerTag("API pública MDW Conteúdos (variáveis, scripts, relatórios, painéis)")]
-public class ApiPublicaController : ControllerBase
+public partial class ApiPublicaController : ControllerBase
 {
     private readonly IApiPublicaService _api;
 

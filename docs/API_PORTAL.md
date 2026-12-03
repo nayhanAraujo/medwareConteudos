@@ -4,6 +4,11 @@
 
 O portal está em `/apiconteudos/docs`. Usa Nuxt/Vue/Pinia, o tema escuro isolado em `layouts/documentation.vue`, componentes em `components/documentation`, Bootstrap Icons e CSS responsivo. Não depende de um serviço externo de documentação.
 
+O [Banco de Frases para integrações](API_BANCO_FRASES.md) expõe grupos e frases
+do Referências em `/apiconteudos/v1/grupos-frases` e `/apiconteudos/v1/frases`,
+com JWT de parceiro, hierarquia, filtros e paginação. Os contratos de lista e
+detalhe são carregados do OpenAPI, incluindo o conteúdo HTML/RTF original.
+
 O backend gera OpenAPI **3.0**, versão do contrato **1.0.0**. O catálogo inclui as 20 operações Python e dois recursos novos por cliente. Os 18 aliases legados em `/api/v1` e os dois OPTIONS explícitos continuam disponíveis. As integrações chamam os endpoints reais; o proxy documental não muda seus contratos.
 
 - Parceiros: `/swagger/apiconteudos/swagger.json`, público.

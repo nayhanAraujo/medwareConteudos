@@ -80,10 +80,10 @@ public sealed class PortalOpenApiTests : IDisposable
     }
 
     [Fact]
-    public void Public_definition_contains_exactly_29_operations_and_no_untyped_success()
+    public void Public_definition_contains_exactly_33_operations_and_no_untyped_success()
     {
         var doc = _swagger.GetSwagger(SwaggerDocPaths.Parceiros);
-        Assert.Equal(29, Operations(doc).Count());
+        Assert.Equal(33, Operations(doc).Count());
         Assert.All(doc.Paths.Keys, p => Assert.StartsWith("/apiconteudos/v1/", p));
         Assert.All(Operations(doc), op =>
         {
@@ -132,6 +132,32 @@ public sealed class PortalOpenApiTests : IDisposable
             Assert.True(report.Properties!["modulo_icone_url"].Type!.Value.HasFlag(JsonSchemaType.Null));
             Assert.Contains("modulo_icone_base64", report.Required!);
             Assert.True(report.Properties["modulo_icone_base64"].Type!.Value.HasFlag(JsonSchemaType.Null));
+        }
+    }
+
+    [Fact]
+    public void Phrase_bank_routes_document_pagination_hierarchy_and_complete_content_for_both_prefixes()
+    {
+        foreach (var (name, prefix) in new[] { (SwaggerDocPaths.Parceiros, "/apiconteudos/v1"), (SwaggerDocPaths.ApiInterna, "/api/v1") })
+        {
+            var doc = _swagger.GetSwagger(name);
+            foreach (var (path, filter) in new[] { ("/grupos-frases", "codgrupopai"), ("/frases", "codgrupo") })
+            {
+                var operation = Get(doc, prefix + path);
+                Assert.NotEmpty(operation.Security!);
+                Assert.Equal(new[] { filter, "page", "pageSize", "search", "status" }.Order(), operation.Parameters!.Select(p => p.Name).Order());
+                var example = operation.Responses!["200"].Content!["application/json"].Example!;
+                Assert.Equal(30, example["pageSize"]!.GetValue<int>());
+                Assert.Equal(1, example["totalPages"]!.GetValue<int>());
+            }
+            Assert.NotNull(Get(doc, prefix + "/grupos-frases/{codgrupo}").Responses!["404"]);
+            Assert.NotNull(Get(doc, prefix + "/frases/{codfrase}").Responses!["404"]);
+            var group = doc.Components!.Schemas![nameof(GrupoFraseItemDoc)];
+            Assert.Contains("codgrupopai", group.Required!);
+            Assert.True(group.Properties!["codgrupopai"].Type!.Value.HasFlag(JsonSchemaType.Null));
+            var phrase = doc.Components.Schemas[nameof(FraseItemDoc)];
+            Assert.Contains("conteudo", phrase.Required!);
+            Assert.Contains("formato", phrase.Required!);
         }
     }
 

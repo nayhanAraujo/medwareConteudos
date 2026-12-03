@@ -92,6 +92,7 @@ public class ApiPartnerJwtMiddleware
             "referencias" => PermissionDomains.Referencias,
             "especialidades" => PermissionDomains.Assistente,
             "relatorios" => PermissionDomains.Relatorios,
+            "grupos-frases" or "frases" => PermissionDomains.Conteudos,
             "scripts" => PermissionDomains.Scripts,
             "paineis" => PermissionDomains.Paineis,
             "info" or "sistema" => PermissionDomains.Biblioteca,

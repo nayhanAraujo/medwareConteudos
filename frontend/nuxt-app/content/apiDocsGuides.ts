@@ -5,6 +5,7 @@ export const docsGuides: Record<string, { eyebrow: string; title: string; intro:
       { title: '01 · Obtenha seu token', text: 'Envie a senha de parceiro fornecida pela Medware. O servidor retorna o JWT; não é necessário conhecer a chave de assinatura.', code: 'POST /apiconteudos/v1/token\nContent-Type: application/json\n\n{"senha": "SUA_SENHA_DE_PARCEIRO"}' },
       { title: '02 · Faça uma consulta', text: 'Inclua o token no cabeçalho Authorization das chamadas à API de Parceiros.', code: 'GET /apiconteudos/v1/variaveis\nAuthorization: Bearer SEU_TOKEN' },
       { title: '03 · Trate os retornos', text: 'Verifique o status HTTP antes de consumir a resposta. Listagens usam success, data, total e timestamp. Fórmulas e normalidades ecocardiográficas retornam mapas por variável; consulte o esquema da operação.' },
+      { title: 'Banco de Frases', text: 'Consulte /grupos-frases e /frases na API de Parceiros. Ambas aceitam search, status, page e pageSize (1 a 200). Use codgrupopai nos grupos e codgrupo nas frases. O campo conteudo preserva o HTML, RTF ou texto original; formato identifica o tipo sem converter o corpo.', code: 'GET /apiconteudos/v1/frases?codgrupo=10&status=1&page=1&pageSize=30\nAuthorization: Bearer SEU_TOKEN' },
       { title: 'Renove quando necessário', text: 'O token deve pertencer ao dia atual em UTC e respeitar a tolerância configurada (24 horas por padrão). Não é uma garantia de 24 horas após a emissão. Ao receber 401, confira a validade e obtenha um novo token.' }
     ]
   },

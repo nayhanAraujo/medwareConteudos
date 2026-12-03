@@ -93,6 +93,10 @@ public class ApiPublicaExamplesOperationFilter : IOperationFilter
             "Relatorios" => ApiPublicaOpenApiExamples.RelatoriosOk,
             "Scripts" => ApiPublicaOpenApiExamples.ScriptsOk,
             "Pacotes" => ApiPublicaOpenApiExamples.PacotesOk,
+            "GruposFrases" => ApiPublicaOpenApiExamples.GruposFrasesOk,
+            "GrupoFrase" => ApiPublicaOpenApiExamples.GrupoFraseOk,
+            "Frases" => ApiPublicaOpenApiExamples.FrasesOk,
+            "Frase" => ApiPublicaOpenApiExamples.FraseOk,
             "ScriptUltimoVerificado" => ApiPublicaOpenApiExamples.ScriptUltimoVerificadoOk,
             "Paineis" => ApiPublicaOpenApiExamples.PaineisOk,
             "SistemaInfo" => ApiPublicaOpenApiExamples.SistemaInfoOk,
@@ -104,6 +108,7 @@ public class ApiPublicaExamplesOperationFilter : IOperationFilter
         "400" => action switch
         {
             "Token" => ApiPublicaOpenApiExamples.Token400,
+            "GruposFrases" or "GrupoFrase" or "Frases" or "Frase" => ApiPublicaOpenApiExamples.BancoFrases400,
             "UpdateNormalidade" => ApiPublicaOpenApiExamples.UpdateNormalidade400,
             "Ecodoppler" or "EcodopplerPorRef" => ApiPublicaOpenApiExamples.Ecodoppler400,
             "DownloadScript" => ApiPublicaOpenApiExamples.Script400,
@@ -119,6 +124,8 @@ public class ApiPublicaExamplesOperationFilter : IOperationFilter
             "DownloadRelatorio" => ApiPublicaOpenApiExamples.Relatorio404,
             "ModuloRelatorioIcone" => ApiPublicaOpenApiExamples.ModuloRelatorio404,
             "PacoteIcone" => ApiPublicaOpenApiExamples.Pacote404,
+            "GrupoFrase" => ApiPublicaOpenApiExamples.GrupoFrase404,
+            "Frase" => ApiPublicaOpenApiExamples.Frase404,
             "DownloadScript" or "ScriptImagem" => ApiPublicaOpenApiExamples.Script404,
             "DownloadPainel" => ApiPublicaOpenApiExamples.Painel404,
             "ClienteNormalidades" or "ClientePadroesNormalidade" => ApiPublicaOpenApiExamples.Cliente404,

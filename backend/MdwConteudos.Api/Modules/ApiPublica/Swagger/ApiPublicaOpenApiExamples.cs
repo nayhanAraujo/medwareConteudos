@@ -5,6 +5,16 @@ namespace MdwConteudos.Api.Modules.ApiPublica.Swagger;
 
 public static class ApiPublicaOpenApiExamples
 {
+    private static object GrupoFraseExemplo => new { codgrupo = 10, codgrupopai = (int?)null, nome = "Cardiologia", status = 1 };
+    private static object FraseExemplo => new { codfrase = 123, codgrupo = 10, codigo = "NORMAL", titulo = "Exemplo", conteudo = "<p><strong>Conteudo demonstrativo</strong></p>", formato = "HTML", status = 1 };
+    public static JsonNode GruposFrasesOk => BancoFrasesPage(GrupoFraseExemplo);
+    public static JsonNode FrasesOk => BancoFrasesPage(FraseExemplo);
+    public static JsonNode GrupoFraseOk => Node(new { success = true, data = GrupoFraseExemplo, timestamp = Ts });
+    public static JsonNode FraseOk => Node(new { success = true, data = FraseExemplo, timestamp = Ts });
+    public static JsonNode BancoFrases400 => Node(new { success = false, error = "Parametro invalido", message = "Use page >= 1 e pageSize entre 1 e 200." });
+    public static JsonNode GrupoFrase404 => Node(new { success = false, error = "Grupo nao encontrado" });
+    public static JsonNode Frase404 => Node(new { success = false, error = "Frase nao encontrada" });
+    private static JsonNode BancoFrasesPage(object item) => Node(new { success = true, data = new[] { item }, total = 1, page = 1, pageSize = 30, totalPages = 1, timestamp = Ts });
     public static JsonNode PacotesOk => List(Node(new { codpacote = 1, nome = "Cardiologia", descricao = (string?)null, icone_url = "/apiconteudos/v1/pacotes/1/icone", icone_base64 = IconeBase64 }));
     private const string IconeBase64 = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aN1cAAAAASUVORK5CYII=";
     public static JsonNode Pacote404 => Node(new { success = false, error = "Pacote ou icone nao encontrado" });

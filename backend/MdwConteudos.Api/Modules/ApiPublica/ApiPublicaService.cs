@@ -10,6 +10,10 @@ namespace MdwConteudos.Api.Modules.ApiPublica;
 
 public interface IApiPublicaService
 {
+    Task<IActionResult> GetGruposFrasesAsync(string? search, int? status, int? codgrupopai, int page, int pageSize, CancellationToken ct);
+    Task<IActionResult> GetGrupoFraseAsync(int codgrupo, CancellationToken ct);
+    Task<IActionResult> GetFrasesAsync(string? search, int? status, int? codgrupo, int page, int pageSize, CancellationToken ct);
+    Task<IActionResult> GetFraseAsync(int codfrase, CancellationToken ct);
     Task<IActionResult> GetPacotesAsync(CancellationToken ct);
     Task<IActionResult> GetPacoteIconeAsync(int codpacote, CancellationToken ct);
     Task<IActionResult> ObterTokenAsync(TokenRequest? body, CancellationToken ct);
