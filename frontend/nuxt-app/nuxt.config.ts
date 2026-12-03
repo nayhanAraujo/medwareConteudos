@@ -47,8 +47,6 @@ export default defineNuxtConfig({
       applicationVersion,
       studioGestures: false,
       studioWakeEnabled: false,
-      studioWakeAccessKey: '',
-      studioWakeKeyword: '',
       studioWakeModel: '',
       releaseBuild: releaseBuild || null
     }

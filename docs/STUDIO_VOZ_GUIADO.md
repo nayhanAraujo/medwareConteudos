@@ -150,7 +150,7 @@ usa o documento e os ajustes publicados existentes.
    limites. Para classes, comentários ou limites abertos, o editor avisa quais
    formatos preservam os valores. Na sessão temporária com ajustes, use JSON Studio.
 
-## Gestos com voz e ativação por MedJarvis
+## Gestos com voz e ativação por “Olá, assistente”
 
 No editor integrado ou temporário, ative a câmera e aponte para uma medida ou
 para o título de uma seção. Diga ou digite “Mova esta medida para o início da
@@ -158,18 +158,84 @@ seção Dados do Paciente”. A seleção é registrada no início da fala na
 conversação contínua ou no clique em **Aplicar** na gravação por etapas.
 Durante o processamento da voz, a pinça fica suspensa.
 
-Para o piloto de ativação por palavra-chave, publique o modelo de português
-(.pv) e a palavra MedJarvis treinada para Web/WASM (.ppn). Configure no Nuxt:
+O detector do piloto usa Vosk no navegador. As configurações do Nuxt são:
 
 | Variável | Valor |
 | --- | --- |
-| NUXT_PUBLIC_STUDIO_WAKE_ENABLED | true no piloto |
-| NUXT_PUBLIC_STUDIO_WAKE_KEYWORD | URL do arquivo .ppn |
-| NUXT_PUBLIC_STUDIO_WAKE_MODEL | URL do arquivo .pv |
-| NUXT_PUBLIC_STUDIO_WAKE_ACCESS_KEY | Credencial Picovoice aprovada para distribuição ao navegador |
+| NUXT_PUBLIC_STUDIO_WAKE_ENABLED | false até a aprovação dos testes reais |
+| NUXT_PUBLIC_STUDIO_WAKE_MODEL | URL versionada do arquivo Vosk .tar.gz |
 
-Use uma credencial dedicada ao piloto. O valor é público no navegador.
-Com as quatro configurações preenchidas, clique em **Ativar por “MedJarvis”**
-na conversação contínua e conceda acesso ao microfone. Teste a palavra seguida
-da instrução, com e sem pausa. Confira o retorno a **Aguardando “MedJarvis”**.
-Repita com um rascunho integrado e um JSON aberto no modo temporário.
+Remova do ambiente do serviço Nuxt as antigas variáveis
+NUXT_PUBLIC_STUDIO_WAKE_ACCESS_KEY e NUXT_PUBLIC_STUDIO_WAKE_KEYWORD.
+O detector Vosk dispensa credencial. O reconhecimento dos comandos continua
+na integração xAI existente.
+
+### Preparação reproduzível do modelo
+
+Execute na raiz do repositório, escolhendo uma pasta de saída vazia:
+
+```powershell
+python tools/studio/prepare_vosk_pilot.py --output C:\Temp\studio-vosk-pilot
+```
+
+O script verifica o SHA-256 do ZIP oficial e gera o arquivo
+vosk-small-pt-0.3-studio.tar.gz e manifest.json com origem, licença e hashes.
+O pacote ZIP oficial tem SHA-256
+6e1ce909032e1afa7a88e68a3d628ecafff302bdf195befab308826c395e93b7.
+O arquivo preparado tem SHA-256
+7f895ab59b8ab883a0770aa08239053f29f805607b00ca98dd9335a4d8f07ae4.
+
+Sirva o .tar.gz como arquivo estático no mesmo domínio do Studio, em um caminho
+versionado, preservado pelo deploy. Use application/gzip no IIS.
+Para validar a integração no piloto, preencha a URL e habilite temporariamente
+a opção somente no ambiente de teste. O runtime vem da dependência
+vosk-browser fixada no projeto. A biblioteca mantém o modelo em armazenamento
+local do navegador. Uma atualização do modelo deve usar nova URL.
+
+### Resultado da auditoria inicial
+
+O modelo oficial vosk-model-small-pt-0.3 tem licença Apache-2.0 e cerca de
+31 MB compactados. A auditoria pela API nativa confirmou que olá, ola e
+assistente existem no vocabulário (IDs 20982, 20981 e 64092).
+O detector aceita a expressão completa com ou sem acento e pontuação,
+inclusive seguida de uma instrução. A presença no vocabulário permite
+iniciar o piloto e ainda exige a avaliação com vozes reais descrita abaixo.
+O botão depende da configuração do ambiente e do carregamento do arquivo,
+portanto sua presença sozinha não representa aprovação do reconhecimento.
+
+Para repetir a auditoria ou avaliar gravações de teste, instale vosk em
+um ambiente Python isolado e execute:
+
+```powershell
+python tools/studio/evaluate_vosk_pilot.py --model C:\Temp\modelo-extraido
+python tools/studio/evaluate_vosk_pilot.py --model C:\Temp\modelo-extraido --cases C:\Temp\casos.json
+```
+
+O JSON de casos contém uma lista de objetos com file, speaker e
+expectedActivations. Os arquivos devem ser WAV PCM16 mono de 16 kHz.
+O utilitário retorna contagens e instantes de detecção, mantendo o áudio
+local. O diagnóstico offline complementa o teste no navegador.
+
+### Critérios de liberação
+
+Use três participantes, cada um com dez ativações isoladas e dez seguidas
+de instrução. Exija pelo menos 90% de acerto por participante e resposta
+visual em até 1,5 segundo após a palavra em 95% das ativações.
+Teste uma hora de fala ambiente e termos semelhantes, com meta de nenhuma
+ativação indevida nessa amostra. Repita após ajustes da expressão ou do modelo.
+Registre resultados, hardware, versão do modelo e navegador.
+
+No integrado e no temporário com JSON importado, teste com e sem pausa
+após “Olá, assistente”, seleção por gestos, troca de revisão, cancelamento,
+permissão negada, rede lenta e aba oculta. Confira uma única aplicação
+por comando, preservação do começo da instrução e liberação do microfone.
+Inspecione o tráfego e confirme que nenhum áudio chega à xAI enquanto o
+painel aguarda “Olá, assistente”. O buffer é de um segundo e precisa ser aumentado
+de forma limitada se o teste de latência revelar perda do início da frase.
+
+A implementação foi validada com testes simulados de processamento e de
+integração. O corpus de vozes reais continua pendente. Mantenha a flag false em produção até concluir essa avaliação.
+
+Fontes do modelo e licença estão em https://alphacephei.com/vosk/models.
+A adaptação é descrita em https://alphacephei.com/vosk/adaptation.
+A biblioteca Web é https://github.com/ccoreilly/vosk-browser.

@@ -6,12 +6,12 @@ const props = defineProps<{ friendly?: boolean; awaitingChoice?: boolean; sectio
 const emit = defineEmits<{ normality:[text:string]; active: [value: boolean]; mutating: [value: boolean]; updated: [draft: any, applied: boolean]; temporaryChange: [before: CampoScript[]]; choice: [choice: any]; blocked: [block:any]; fallback: [] }>()
 const { connected, listening, starting, saving, speaking, processing, turnPending, error, measureNotice, activity, proposal, start, pause, listen, stop, confirmSave, setContext, wakeAvailable, wakeState, enableWake } = useRealtimeVoice({ interactiveChoices: props.friendly, onNormality:text=>emit("normality",text), draftId: () => props.draftId, onDraft: (draft, applied) => emit('updated', draft, applied), onTemporaryChange: before => emit('temporaryChange', before), onChoice: choice => emit('choice', choice), onBlocked: block=>emit('blocked',block), summarize: (name,result)=>props.friendly ? studioActionSummary(name,result,props.catalog) : '', selection: () => props.context, audioSuspended: () => !!props.audioSuspended, wakeBlocked: () => !!props.awaitingChoice })
 const status = computed(() => {
-  if (wakeState.value === 'initializing') return 'Preparando MedJarvis'
+  if (wakeState.value === 'initializing') return 'Carregando modelo de voz para Olá, assistente'
   if (starting.value) return 'Conectando'
   if (error.value && !connected.value) return 'Falha de conexão'
   if (props.awaitingChoice) return 'Aguardando sua escolha'
   if (processing.value || wakeState.value === 'processing') return 'Aplicando alteração'
-  if (wakeState.value === 'waiting') return 'Aguardando “MedJarvis”'
+  if (wakeState.value === 'waiting') return 'Aguardando “Olá, assistente”'
   if (wakeState.value === 'command') return 'Ouvindo instrução'
   return connected.value ? (listening.value ? 'Ouvindo' : 'Microfone pausado') : 'Pronto para ouvir'
 })
@@ -50,8 +50,8 @@ onMounted(async () => {
     <p v-if="target" class="mb-3 text-xs text-ds-muted">Ao confirmar um salvamento, a composição do modelo selecionado será substituída pelo rascunho atual.</p>
     <div class="flex flex-wrap gap-2">
       <StudioDsButton v-if="!connected && wakeState === 'off'" :loading="starting" icon="bi-mic" :class="friendly?'w-full min-h-14 text-lg':''" @click="start(target)">{{ friendly ? 'Iniciar edição por voz' : 'Conectar agente' }}</StudioDsButton>
-      <StudioDsButton v-if="friendly && wakeAvailable && !connected && wakeState === 'off'" variant="secondary" :disabled="starting" @click="enableWake(target)">Ativar por “MedJarvis”</StudioDsButton>
-      <StudioDsButton v-if="wakeState !== 'off'" variant="secondary" @click="stop">Desligar escuta de “MedJarvis”</StudioDsButton>
+      <StudioDsButton v-if="friendly && wakeAvailable && !connected && wakeState === 'off'" variant="secondary" :disabled="starting" @click="enableWake(target)">Ativar por “Olá, assistente”</StudioDsButton>
+      <StudioDsButton v-if="wakeState !== 'off'" variant="secondary" @click="stop">Desligar escuta de “Olá, assistente”</StudioDsButton>
       <template v-if="connected && wakeState === 'off'">
         <StudioDsButton v-if="listening" variant="secondary" @click="pause">Pausar microfone</StudioDsButton>
         <StudioDsButton v-else variant="success" @click="listen">Retomar microfone</StudioDsButton>

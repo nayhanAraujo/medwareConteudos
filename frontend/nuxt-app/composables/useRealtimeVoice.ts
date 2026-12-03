@@ -1,5 +1,6 @@
+import { isWakePhraseOnly } from '~/utils/studioWakeMatch'
 import type { CampoScript } from '~/types/voice'
-import type { PorcupineWorker } from '@picovoice/porcupine-web'
+import type { StudioWakeDetector } from '~/utils/studioVoskDetector'
 import { bufferWakeFrame, wakePcm16 } from '~/utils/studioWakeAudio'
 import { HubConnectionBuilder, HttpTransportType, LogLevel } from '@microsoft/signalr'
 import type { HubConnection } from '@microsoft/signalr'
@@ -19,12 +20,11 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
   const speaking = ref(false)
   const processing = ref(false)
   const turnPending = ref(false)
-  const wakeAvailable = String(config.public.studioWakeEnabled) === 'true' && !!(
-    config.public.studioWakeAccessKey && config.public.studioWakeKeyword && config.public.studioWakeModel)
+  const wakeAvailable = String(config.public.studioWakeEnabled) === 'true' && !!config.public.studioWakeModel
   const wakeState = ref<'off' | 'initializing' | 'waiting' | 'command' | 'processing'>('off')
-  let detector: PorcupineWorker | null = null
+  let detector: StudioWakeDetector | null = null
   let detectorGeneration = 0
-  let detectorSamples: number[] = []
+  let detectorSuspended = false
   let wakeBuffer: ArrayBuffer[] = []
   let wakeQueue: ArrayBuffer[] = []
   let wakeTimer: ReturnType<typeof setTimeout> | undefined
@@ -78,7 +78,8 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
     wakeDraining = false
     wakeQueue = []
     wakeBuffer = []
-    detectorSamples = []
+    detector?.reset()
+    detectorSuspended = false
     if (detector) wakeState.value = 'waiting'
     const selection = options?.selection?.()
     if (detector && selection) void setContext(selection).catch(() => {})
@@ -101,7 +102,10 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
 
   async function wakeDetected() {
     if (wakeState.value !== 'waiting' || !connected.value || options?.wakeBlocked?.() || options?.audioSuspended?.() ||
-      proposal.value || turnPending.value || processing.value) return
+      proposal.value || turnPending.value || processing.value) {
+      if (wakeState.value === 'waiting') detector?.reset()
+      return
+    }
     wakeQueue = wakeBuffer.splice(0)
     wakeState.value = 'command'
     wakeDeadline = Date.now() + 5000
@@ -111,20 +115,22 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
       const selection = options?.selection?.()
       if (selection) await connection?.invoke('SetContext', selection)
       if (generation !== detectorGeneration || wakeState.value !== 'command') return
+      detector?.reset()
       drainWakeQueue()
       wakeTimer = setTimeout(() => {
         if (!wakeStarted) waiting()
       }, Math.max(0, wakeDeadline - Date.now()))
     } catch {
       waiting()
-      error.value = 'O alvo mudou. Selecione novamente e diga MedJarvis.'
+      error.value = 'O alvo mudou. Selecione novamente e diga Olá, assistente.'
     }
   }
 
   function captureFrame(frame: ArrayBuffer) {
     if (options?.audioSuspended?.()) {
       wakeBuffer = []
-      detectorSamples = []
+      if (!detectorSuspended) detector?.reset()
+      detectorSuspended = true
       return
     }
     if (wakeState.value === 'off') { audio(frame); return }
@@ -142,14 +148,13 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
     if (wakeState.value !== 'waiting' || !detector) return
     if (options?.wakeBlocked?.() || proposal.value) {
       wakeBuffer = []
-      detectorSamples = []
+      if (!detectorSuspended) detector?.reset()
+      detectorSuspended = true
       return
     }
+    detectorSuspended = false
     bufferWakeFrame(wakeBuffer, frame)
-    detectorSamples.push(...wakePcm16(frame))
-    while (detectorSamples.length >= detector.frameLength) {
-      detector.process(Int16Array.from(detectorSamples.splice(0, detector.frameLength)))
-    }
+    detector.process(wakePcm16(frame))
   }
 
   async function releaseMicrophone() {
@@ -264,7 +269,7 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
     hub.on('ChoiceRequested', e => { if (belongs(e)) { turnPending.value = false; measureNotice.value = ''; if (e.draft) options?.onDraft?.(e.draft, false); options?.onChoice?.(e); if (detector) waiting() } })
     hub.on('Transcript', e => {
       if (!belongs(e)) return
-      if (detector) wakeOnly = /^med\s*jarvis[\s.!?,]*$/iu.test(e.text.trim())
+      if (detector) wakeOnly = isWakePhraseOnly(e.text)
       store.addHistory({ at: new Date().toISOString(), transcript: e.text, sttSource: 'server', summary: 'Fala recebida em tempo real' })
     })
     hub.on('ToolStarted', e => { if (belongs(e)) {activeTools.add(e.callId);processing.value=true;note(`Aplicando: ${actionName(e.name)}`)} })
@@ -303,19 +308,16 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
     wakeState.value = 'initializing'
     const generation = ++detectorGeneration
     try {
-      const { PorcupineWorker } = await import('@picovoice/porcupine-web')
-      const ready = await PorcupineWorker.create(config.public.studioWakeAccessKey,
-        { label:'MedJarvis', publicPath:config.public.studioWakeKeyword },
+      const { createVoskDetector } = await import('~/utils/studioVoskDetector')
+      const ready = await createVoskDetector(String(config.public.studioWakeModel),
         () => { if (generation === detectorGeneration) void wakeDetected() },
-        { publicPath:config.public.studioWakeModel },
-        { processErrorCallback: () => {
+        () => {
           if (generation !== detectorGeneration) return
-          error.value = 'A detecção de MedJarvis falhou. Use a ativação manual.'
+          error.value = 'A detecção de Olá, assistente atrasou ou falhou. Use a ativação manual.'
           void stop()
-        } })
+        })
       if (generation !== detectorGeneration) { ready.terminate(); return }
       detector = ready
-      if (ready.sampleRate !== 16000 || ready.frameLength < 1) throw new Error('Formato do detector incompatível.')
       await start(modeloId, false)
       if (!connected.value || generation !== detectorGeneration) return
       waiting()
@@ -323,7 +325,7 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
       if (!listening.value) await stop()
     } catch {
       if (generation !== detectorGeneration) return
-      error.value = 'Não foi possível ativar MedJarvis. Use a ativação manual.'
+      error.value = 'Não foi possível ativar Olá, assistente. Use a ativação manual.'
       await stop()
     }
   }

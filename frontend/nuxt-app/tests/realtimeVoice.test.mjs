@@ -3,11 +3,12 @@ import { readFile } from 'node:fs/promises'
 import { stripTypeScriptTypes } from 'node:module'
 import test from 'node:test'
 import { ref } from 'vue'
+import { isWakePhraseOnly } from '../utils/studioWakeMatch.ts'
 import { bufferWakeFrame, wakePcm16 } from '../utils/studioWakeAudio.ts'
 
 const source = await readFile(new URL('../composables/useRealtimeVoice.ts', import.meta.url), 'utf8')
 const code = stripTypeScriptTypes(source.replace(/^import .*$/gm, '').replace('export function', 'function')
-  .replace("import('@picovoice/porcupine-web')", 'loadDetector()'))
+  .replace("import('~/utils/studioVoskDetector')", 'loadDetector()'))
 
 function fixture(options, wake = false) {
   const events = new Map(), calls = []
@@ -25,9 +26,9 @@ function fixture(options, wake = false) {
   }
   const deps = {
     ref, useRuntimeConfig: () => ({ public: { apiBase: '/api-dotnet', studioWakeEnabled:wake,
-      studioWakeAccessKey:'test', studioWakeKeyword:'/test.ppn', studioWakeModel:'/test.pv' } }), useAuthStore: () => ({ token: 'test-token' }),
+      studioWakeModel:'/test.tar.gz' } }), useAuthStore: () => ({ token: 'test-token' }),
     useVoiceSessionStore: () => store, onMounted() {}, onBeforeUnmount() {}, HttpTransportType: { WebSockets: 1 }, LogLevel: { None: 6 },
-    bufferWakeFrame, wakePcm16,
+    bufferWakeFrame, wakePcm16, isWakePhraseOnly,
     navigator: {mediaDevices:{async getUserMedia() { return { getTracks: () => [{stop() { stopTrack.count++ }}] } }}},
     AudioContext: class {
       audioWorklet = {async addModule() {}}
@@ -42,10 +43,10 @@ function fixture(options, wake = false) {
       connect(node) { return node }
       disconnect() {}
     },
-    loadDetector: async () => ({PorcupineWorker:{async create(_, model, callback) {
+    loadDetector: async () => ({async createVoskDetector(_, callback) {
       detect = callback
-      return { sampleRate:16000, frameLength:512, process() {}, terminate() {} }
-    }}}),
+      return { process() {}, reset() {}, terminate() {} }
+    }}),
     HubConnectionBuilder: class { withUrl() { return this } configureLogging() { return this } build() { return hub } }
   }
   const create = new Function(...Object.keys(deps), `${code}; return useRealtimeVoice;`)(...Object.values(deps))
@@ -64,7 +65,7 @@ test('temporary selection reaches the hub and the speech turn locks editing unti
   await f.client.stop()
 })
 
-test('MedJarvis sends no audio while waiting, forwards buffered frames in order and releases capture', async () => {
+test('Olá, assistente sends no audio while waiting, forwards buffered frames in order and releases capture', async () => {
   const f = fixture(undefined, true)
   await f.client.enableWake()
   assert.equal(f.client.wakeState.value, 'waiting')
@@ -81,6 +82,23 @@ test('MedJarvis sends no audio while waiting, forwards buffered frames in order 
   assert.equal(f.client.wakeState.value, 'waiting')
   await f.client.stop()
   assert.equal(f.stopTrack.count, 1)
+})
+
+test('saying only Olá assistente leaves time for the following instruction', async () => {
+  const f = fixture(undefined, true)
+  await f.client.enableWake()
+  f.detect()
+  f.events.get('SpeechState')({sessionId:'draft-1', speaking:true})
+  f.events.get('SpeechState')({sessionId:'draft-1', speaking:false})
+  f.events.get('Transcript')({sessionId:'draft-1', text:'Olá, assistente!'})
+  f.events.get('TurnSettled')({sessionId:'draft-1'})
+  assert.equal(f.client.wakeState.value, 'command')
+  f.events.get('SpeechState')({sessionId:'draft-1', speaking:true})
+  f.events.get('SpeechState')({sessionId:'draft-1', speaking:false})
+  f.events.get('Transcript')({sessionId:'draft-1', text:'Mova Peso para Dados do paciente.'})
+  f.events.get('TurnSettled')({sessionId:'draft-1'})
+  assert.equal(f.client.wakeState.value, 'waiting')
+  await f.client.stop()
 })
 
 test('an empty realtime catalog result shows a notice that clears on a later matching search', async () => {
