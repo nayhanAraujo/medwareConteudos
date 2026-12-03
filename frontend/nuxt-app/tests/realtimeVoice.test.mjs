@@ -4,7 +4,7 @@ import { stripTypeScriptTypes } from 'node:module'
 import test from 'node:test'
 import { ref } from 'vue'
 import { isWakePhraseOnly } from '../utils/studioWakeMatch.ts'
-import { bufferWakeFrame, wakePcm16 } from '../utils/studioWakeAudio.ts'
+import { bufferWakeFrame, studioMicLevel, wakePcm16 } from '../utils/studioWakeAudio.ts'
 
 const source = await readFile(new URL('../composables/useRealtimeVoice.ts', import.meta.url), 'utf8')
 const code = stripTypeScriptTypes(source.replace(/^import .*$/gm, '').replace('export function', 'function')
@@ -29,7 +29,7 @@ function fixture(options, wake = false, loadFails = false, clock = {}) {
     ref, useRuntimeConfig: () => ({ public: { apiBase: '/api-dotnet', studioWakeEnabled:wake,
       studioWakeModel:'/test.tar.gz' } }), useAuthStore: () => ({ token: 'test-token' }),
     useVoiceSessionStore: () => store, onMounted() {}, onBeforeUnmount() {}, HttpTransportType: { WebSockets: 1 }, LogLevel: { None: 6 },
-    bufferWakeFrame, wakePcm16, isWakePhraseOnly,
+    bufferWakeFrame, studioMicLevel, wakePcm16, isWakePhraseOnly,
     navigator: {mediaDevices:{async getUserMedia() { return { getTracks: () => [{stop() { stopTrack.count++ }}] } }}},
     AudioContext: class {
       audioWorklet = {async addModule() {}}
@@ -160,6 +160,27 @@ test('an unused window returns to keyword waiting without disconnecting', async 
   await f.client.stop()
 })
 
+test('the voice indicator uses microphone samples and hides the countdown when speech starts', async () => {
+  const f = fixture({ interactiveChoices: true }, true)
+  await f.client.enableWake()
+  const voice = new Int16Array(960).fill(3000).buffer
+  f.frame(voice)
+  assert.equal(f.client.micLevel.value, 0)
+  assert.equal(f.client.wakeDeadline.value, 0)
+
+  f.detect()
+  assert.ok(f.client.wakeDeadline.value > Date.now())
+  f.frame(voice)
+  assert.ok(f.client.micLevel.value > 0 && f.client.micLevel.value < 1)
+  f.frame(new ArrayBuffer(1920))
+  assert.equal(f.client.micLevel.value, 0)
+
+  f.events.get('SpeechState')({sessionId:'draft-1', turnId:'command', speaking:true})
+  assert.equal(f.client.wakeDeadline.value, 0)
+  await f.client.stop()
+  assert.equal(f.client.micLevel.value, 0)
+})
+
 test('saying only Olá assistente leaves time for the following instruction', async () => {
   const f = fixture(undefined, true)
   await f.client.enableWake()
@@ -222,8 +243,10 @@ test('temporary feedback fires only for an effective model change', async () => 
   const update = f.events.get('DraftUpdated')
   update({ sessionId: 'draft-1', revision: 1, camposScriptJson: '{"camposScript":[]}' })
   assert.equal(changes.length, 0)
+  assert.equal(f.client.appliedChanges.value, 0)
   update({ sessionId: 'draft-1', revision: 2, camposScriptJson: '{"camposScript":[{"id":1}]}' })
   assert.deepEqual(changes, [[]])
+  assert.equal(f.client.appliedChanges.value, 1)
   await f.client.stop()
 })
 

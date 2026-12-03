@@ -1,7 +1,7 @@
 import { isWakePhraseOnly } from '~/utils/studioWakeMatch'
 import type { CampoScript } from '~/types/voice'
 import type { StudioWakeDetector } from '~/utils/studioVoskDetector'
-import { bufferWakeFrame, wakePcm16 } from '~/utils/studioWakeAudio'
+import { bufferWakeFrame, studioMicLevel, wakePcm16 } from '~/utils/studioWakeAudio'
 import { HubConnectionBuilder, HttpTransportType, LogLevel } from '@microsoft/signalr'
 import type { HubConnection } from '@microsoft/signalr'
 
@@ -23,6 +23,9 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
   const turnPending = ref(false)
   const wakeAvailable = String(config.public.studioWakeEnabled) === 'true' && !!config.public.studioWakeModel
   const wakeState = ref<'off' | 'initializing' | 'waiting' | 'command' | 'processing'>('off')
+  const wakeDeadline = ref(0)
+  const micLevel = ref(0)
+  const appliedChanges = ref(0)
   let detector: StudioWakeDetector | null = null
   let detectorGeneration = 0
   let detectorSuspended = false
@@ -74,6 +77,8 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
 
   function waiting() {
     clearTimeout(wakeTimer)
+    wakeDeadline.value = 0
+    micLevel.value = 0
     clearTimeout(wakePump)
     wakeTurnId = ''
     wakeInputClosed = false
@@ -132,6 +137,7 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
     clearTimeout(wakeTimer)
     wakeState.value = 'command'
     wakeInputClosed = false
+    wakeDeadline.value = Date.now() + 8000
     wakeTimer = setTimeout(() => {
       if (!detector) return
       waiting()
@@ -168,11 +174,14 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
 
   function captureFrame(frame: ArrayBuffer) {
     if (options?.audioSuspended?.()) {
+      micLevel.value = 0
       wakeBuffer = []
       if (!detectorSuspended) detector?.reset()
       detectorSuspended = true
       return
     }
+    if (options?.interactiveChoices && (wakeState.value === 'command' || (wakeState.value === 'off' && listening.value)))
+      micLevel.value = studioMicLevel(frame)
     if (wakeState.value === 'off') { audio(frame); return }
     if (wakeState.value === 'command' || (wakeState.value === 'processing' && !wakeInputClosed)) {
       if (wakeDraining) {
@@ -196,6 +205,7 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
 
   async function releaseMicrophone() {
     listening.value = false
+    micLevel.value = 0
     node?.disconnect(); muted?.disconnect()
     stream?.getTracks().forEach(t => t.stop())
     stream = null; node = null; muted = null
@@ -267,14 +277,22 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
     })
     hub.on('DraftUpdated', e => {
       if (!belongs(e) || e.revision <= revision.value) return
-      if (e.draft) { revision.value = e.revision; options?.onDraft?.(e.draft, true); return }
+      if (e.draft) {
+        revision.value = e.revision
+        options?.onDraft?.(e.draft, true)
+        appliedChanges.value++
+        return
+      }
       const parsed = JSON.parse(e.camposScriptJson)
       if (!Array.isArray(parsed.camposScript)) { error.value = 'Resposta de rascunho inválida.'; void stop(); return }
       const before = store.camposScript.camposScript
       const changed = JSON.stringify(before) !== JSON.stringify(parsed.camposScript)
       revision.value = e.revision; store.updateCamposScript(e.camposScriptJson,e.documentHash); proposal.value = null
       store.revision = e.revision
-      if (changed) options?.onTemporaryChange?.(before)
+      if (changed) {
+        options?.onTemporaryChange?.(before)
+        appliedChanges.value++
+      }
     })
     hub.on('SpeechState', e => {
       if (!belongs(e)) return
@@ -285,6 +303,7 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
         wakeTurnId = e.turnId || 'speech-' + ++wakeTurnSequence
         wakeTurn(wakeTurnId)
         clearTimeout(wakeTimer)
+        wakeDeadline.value = 0
       } else {
         const id = e.turnId || wakeTurnId
         wakeTurn(id).ended = true
@@ -410,5 +429,5 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
   }
   onMounted(() => document.addEventListener('visibilitychange', onVisibilityChange))
   onBeforeUnmount(() => { disposed = true; document.removeEventListener('visibilitychange', onVisibilityChange); void stop() })
-  return { connected, listening, starting, saving, speaking, processing, turnPending, error, wakeLoadFailed, measureNotice, activity, proposal, revision, start, pause, listen, stop, confirmSave, setContext, wakeAvailable, wakeState, wakeNotice, enableWake }
+  return { connected, listening, starting, saving, speaking, processing, turnPending, error, wakeLoadFailed, measureNotice, activity, proposal, revision, start, pause, listen, stop, confirmSave, setContext, wakeAvailable, wakeState, wakeNotice, wakeDeadline, micLevel, appliedChanges, enableWake }
 }

@@ -4,13 +4,44 @@ import type { CampoScript } from '~/types/voice'
 import type {StudioVariable} from '~/types/studioDraft'
 const props = defineProps<{ friendly?: boolean; awaitingChoice?: boolean; sectionName?: string; itemName?: string; audioSuspended?: boolean; catalog?: StudioVariable[]; draftId?: string; context?: { revision: number; sectionId: string | null; itemId: string | null } }>()
 const emit = defineEmits<{ normality:[text:string]; active: [value: boolean]; mutating: [value: boolean]; updated: [draft: any, applied: boolean]; temporaryChange: [before: CampoScript[]]; choice: [choice: any]; blocked: [block:any]; fallback: [] }>()
-const { connected, listening, starting, saving, speaking, processing, turnPending, error, wakeLoadFailed, measureNotice, activity, proposal, start, pause, listen, stop, confirmSave, setContext, wakeAvailable, wakeState, wakeNotice, enableWake } = useRealtimeVoice({ interactiveChoices: props.friendly, onNormality:text=>emit("normality",text), draftId: () => props.draftId, onDraft: (draft, applied) => emit('updated', draft, applied), onTemporaryChange: before => emit('temporaryChange', before), onChoice: choice => emit('choice', choice), onBlocked: block=>emit('blocked',block), summarize: (name,result)=>props.friendly ? studioActionSummary(name,result,props.catalog) : '', selection: () => props.context, audioSuspended: () => !!props.audioSuspended, wakeBlocked: () => !!props.awaitingChoice })
+const { connected, listening, starting, saving, speaking, processing, turnPending, error, wakeLoadFailed, measureNotice, activity, proposal, start, pause, listen, stop, confirmSave, setContext, wakeAvailable, wakeState, wakeNotice, wakeDeadline, micLevel, appliedChanges, enableWake } = useRealtimeVoice({ interactiveChoices: props.friendly, onNormality:text=>emit("normality",text), draftId: () => props.draftId, onDraft: (draft, applied) => emit('updated', draft, applied), onTemporaryChange: before => emit('temporaryChange', before), onChoice: choice => emit('choice', choice), onBlocked: block=>emit('blocked',block), summarize: (name,result)=>props.friendly ? studioActionSummary(name,result,props.catalog) : '', selection: () => props.context, audioSuspended: () => !!props.audioSuspended, wakeBlocked: () => !!props.awaitingChoice })
+const voicePhase = computed(() => {
+  if (props.awaitingChoice || props.audioSuspended || !listening.value) return 'idle'
+  if (processing.value || wakeState.value === 'processing') return 'processing'
+  if (wakeState.value === 'waiting') return 'waiting'
+  if (speaking.value) return 'speaking'
+  return wakeState.value === 'off' && turnPending.value ? 'processing' : 'ready'
+})
+
+const showingConfirmation = ref(false)
+let confirmationTimer: ReturnType<typeof setTimeout> | undefined
+let displayedChanges = 0
+watch([appliedChanges, voicePhase, connected, () => props.awaitingChoice, error], () => {
+  const canShow = connected.value && !error.value && !props.awaitingChoice &&
+    (voicePhase.value === 'waiting' || (wakeState.value === 'off' && voicePhase.value === 'ready'))
+  if (!canShow) {
+    clearTimeout(confirmationTimer)
+    showingConfirmation.value = false
+    if (!connected.value || error.value || props.awaitingChoice) displayedChanges = appliedChanges.value
+    return
+  }
+  if (appliedChanges.value === displayedChanges) return
+  displayedChanges = appliedChanges.value
+  showingConfirmation.value = true
+  clearTimeout(confirmationTimer)
+  confirmationTimer = setTimeout(() => { showingConfirmation.value = false }, 2000)
+})
+
 const status = computed(() => {
   if (wakeState.value === 'initializing') return 'Carregando modelo de voz para Olá, assistente'
   if (starting.value) return 'Conectando'
   if (error.value && !connected.value) return wakeLoadFailed.value ? 'Falha ao carregar modelo de voz' : 'Falha de conexão'
   if (props.awaitingChoice) return 'Aguardando sua escolha'
+  if (props.audioSuspended && listening.value) return 'Escuta em pausa'
+  if (showingConfirmation.value) return 'Alteração aplicada'
   if (processing.value || wakeState.value === 'processing') return 'Aplicando alteração'
+  if (voicePhase.value === 'processing') return 'Processando instrução'
+  if (voicePhase.value === 'speaking') return 'Ouvindo sua fala'
   if (wakeState.value === 'waiting') return 'Aguardando “Olá, assistente”'
   if (wakeState.value === 'command') return 'Pode falar sua alteração'
   return connected.value ? (listening.value ? 'Ouvindo' : 'Microfone pausado') : 'Pronto para ouvir'
@@ -23,7 +54,11 @@ const target = ref<number | null>(null)
 watch([connected, starting], () => emit('active', connected.value || starting.value), { immediate: true })
 watch([speaking, processing, starting, saving, turnPending, wakeState], () => emit('mutating', speaking.value || processing.value || starting.value || saving.value || turnPending.value || wakeState.value === 'command' || wakeState.value === 'processing'), { immediate: true, flush: 'sync' })
 watch([connected, () => props.context], () => { if (props.context) void setContext(props.context).catch(() => {}) }, { deep: true })
-onBeforeUnmount(() => { emit('active', false); emit('mutating', false) })
+onBeforeUnmount(() => {
+  clearTimeout(confirmationTimer)
+  emit('active', false)
+  emit('mutating', false)
+})
 onMounted(async () => {
   try {
     const result = await useApi().get<{ data: Array<{ codModelo: number; nome: string }> }>('/api/web/modelos?pageSize=100')
@@ -37,7 +72,13 @@ onMounted(async () => {
     <p class="mb-3 text-sm text-ds-muted">{{ friendly ? 'Fale a alteração desejada, com pausas naturais, e confira o resultado no modelo.' : 'Fale com pausas naturais. O agente organiza o rascunho enquanto continua ouvindo. Salvar no banco exige sua confirmação.' }}</p>
     <div :class="{ 'voice-mic-controls': friendly }">
     <p v-if="friendly" class="mb-2 text-sm font-semibold">Alterações durante a fala</p>
-    <p v-if="friendly" role="status" aria-live="polite" class="mb-3 rounded-lg border border-ds-divider p-3 font-semibold">{{ status }}</p>
+    <StudioVoiceOrb v-if="friendly && (connected || starting || wakeState !== 'off')"
+      :phase="showingConfirmation ? 'applied' : voicePhase"
+      :status="status"
+      :mic-level="micLevel"
+      :deadline="wakeDeadline"
+    />
+    <p v-else-if="friendly" role="status" class="mb-3 rounded-lg border border-ds-divider p-3 font-semibold">{{ status }}</p>
     <p v-if="friendly && sectionName" class="mb-3 text-sm">Seção selecionada: <strong>{{ sectionName }}</strong></p>
     <p v-if="friendly && itemName" class="mb-3 text-sm">Medida selecionada: <strong>{{ itemName }}</strong></p>
     <details v-if="friendly && !draftId && !voiceStore.isImported" class="mb-2 text-sm"><summary>Destino para salvar</summary><select v-model="target" aria-label="Modelo de destino" :disabled="connected || starting" class="mt-1 w-full rounded border border-ds-divider bg-ds-surface p-2"><option :value="null">Somente trabalho atual</option><option v-for="model in models" :key="model.codModelo" :value="model.codModelo">{{ model.nome }}</option></select></details>
