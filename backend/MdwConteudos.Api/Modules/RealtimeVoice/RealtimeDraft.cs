@@ -39,7 +39,7 @@ public sealed class RealtimeDraft
             "criar_secao" => new[] { "grupoOperacao", "substituirOperacao", "nome", "coluna", "ordem" },
             "organizar_secao" => ["grupoOperacao", "substituirOperacao", "secaoId", "nome", "coluna", "ordem"],
             "incluir_medidas" => ["grupoOperacao", "substituirOperacao", "secaoId", "codVariaveis"],
-            "mover_medida" => ["grupoOperacao", "substituirOperacao", "campoId", "secaoId", "ordem"],
+            "mover_medida" or RealtimeTools.MoveSelectedMeasure => ["grupoOperacao", "substituirOperacao", "campoId", "secaoId", "ordem"],
             "desfazer_alteracao" => ["grupoOperacao"],
             _ => throw new InvalidOperationException("Ferramenta não permitida.")
         };
@@ -79,13 +79,22 @@ public sealed class RealtimeDraft
                     foreach (var field in Fields.Where(f => f?["etiquetaPai"]?.GetValue<string>() == section["nome"]!.GetValue<string>()))
                         field!["coluna"] = section["coluna"]!.DeepClone();
                 }
-                else if (name == "mover_medida")
+                else if (name is "mover_medida" or RealtimeTools.MoveSelectedMeasure)
                 {
                     var field = Fields.FirstOrDefault(f => f?["id"]?.GetValue<int>() == args.GetProperty("campoId").GetInt32()
                         && f?["tipo"]?.GetValue<string>() != "etiqueta") ?? throw new InvalidOperationException("Campo não encontrado.");
                     field["etiquetaPai"] = section["nome"]!.DeepClone();
                     field["coluna"] = section["coluna"]!.DeepClone();
-                    field["ordem"] = Order(args);
+                    var order = Order(args);
+                    if (name == RealtimeTools.MoveSelectedMeasure)
+                    {
+                        var siblings = Fields.OfType<JsonObject>().Where(f => !ReferenceEquals(f, field) &&
+                            f["tipo"]?.GetValue<string>() == "numero" && f["etiquetaPai"]?.GetValue<string>() == section["nome"]!.GetValue<string>())
+                            .OrderBy(NumberOrder).ToList();
+                        siblings.Insert(Math.Min(order, siblings.Count), field.AsObject());
+                        for (var i = 0; i < siblings.Count; i++) siblings[i]["ordem"] = i;
+                    }
+                    else field["ordem"] = order;
                 }
                 else
                 {

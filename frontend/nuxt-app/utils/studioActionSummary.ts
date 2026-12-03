@@ -11,6 +11,7 @@ export function studioActionSummary(name: string, result: any, catalog: StudioVa
     return `${names.join(', ')} ${names.length===1?'adicionada':'adicionadas'}${section ? ` em ${section.nome}` : ''}.`
   }
   if(operation?.type==='moveItem')return `Medida movida${section ? ` para ${section.nome}` : ''}.`
+  if(name==='mover_medida_selecionada')return 'Medida selecionada movida.'
   if(name==='desfazer_alteracao')return 'Última alteração desfeita.'
   if(name==='refazer_alteracao')return 'Alteração refeita.'
   if(name==='buscar_medidas')return 'Consulta de medidas concluída.'

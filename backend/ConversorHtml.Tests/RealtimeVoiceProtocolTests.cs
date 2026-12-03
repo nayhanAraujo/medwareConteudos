@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Reflection;
 using System.Security.Claims;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using ConversorHtml.Application.Interfaces;
@@ -13,6 +14,7 @@ using Microsoft.Extensions.Options;
 using MdwConteudos.Api.Modules.FormulasModelos;
 using MdwConteudos.Api.Modules.Permissions;
 using MdwConteudos.Api.Modules.RealtimeVoice;
+using MdwConteudos.Api.Modules.StudioDrafts;
 
 namespace ConversorHtml.Tests;
 
@@ -51,6 +53,74 @@ public class RealtimeVoiceProtocolTests
         await fixture.Wait(() => fixture.Events.Any(e => e.Name == "ToolCompleted"));
         var result = fixture.Events.Single(e => e.Name == "ToolCompleted").Payload.GetProperty("result");
         Assert.Equal("2", result.GetProperty("selection").GetProperty("ItemId").GetString());
+    }
+
+    private const string SelectedMoveModel = """
+        {"camposScript":[
+            {"id":1,"tipo":"etiqueta","nome":"DADOS","descricao":"Dados","coluna":1,"ordem":0},
+            {"id":2,"tipo":"numero","nome":"PESO","descricao":"Peso","etiquetaPai":"DADOS","coluna":1,"ordem":0},
+            {"id":3,"tipo":"etiqueta","nome":"MEDIDAS","descricao":"Medidas","coluna":2,"ordem":1},
+            {"id":4,"tipo":"numero","nome":"ALTURA","descricao":"Altura","etiquetaPai":"MEDIDAS","coluna":2,"ordem":10}
+        ]}
+        """;
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MoveSelectedMeasureUsesTheFrozenTargetAndInsertsAtTheRequestedPosition(bool imported)
+    {
+        var source = imported ? SelectedMoveModel.Replace("\"id\":2", "\"id\":\"2\"") : SelectedMoveModel;
+        await using var fixture = new Fixture(source, imported);
+        await fixture.Start();
+        var definitions = fixture.Wire.Sent.Single(e => e.GetProperty("type").GetString() == "session.update").GetProperty("session").GetProperty("tools");
+        var move = definitions.EnumerateArray().Single(e => e.GetProperty("name").GetString() == "mover_medida_selecionada");
+        var properties = move.GetProperty("parameters").GetProperty("properties");
+        Assert.False(properties.TryGetProperty("itemId", out _));
+        Assert.False(properties.TryGetProperty("campoId", out _));
+
+        await fixture.Session.SetContext(new(0, "1", "2"));
+        fixture.Wire.Push(new { type = "input_audio_buffer.speech_started" });
+        await fixture.Wait(() => fixture.Events.Any(e => e.Name == "SpeechState"));
+        await fixture.Session.SetContext(new(0, "3", "4"));
+        var arguments = imported
+            ? JsonSerializer.Serialize(new { secaoId = ImportedVoiceEditor.Document(fixture.Stored).Secoes[1].Id, posicao = 1 })
+            : """{"secaoId":3,"ordem":1,"grupoOperacao":"mover-peso","substituirOperacao":false}""";
+        fixture.Call("move-selected", "mover_medida_selecionada", arguments);
+
+        Assert.Equal("ToolCompleted", await fixture.WaitForTool("move-selected"));
+        Assert.Equal(1L, fixture.Stored.ImportedRevision);
+        using var output = JsonDocument.Parse(fixture.Stored.CamposScriptJson);
+        var items = output.RootElement.GetProperty("camposScript").EnumerateArray()
+            .Where(f => f.GetProperty("tipo").GetString() == "numero").OrderBy(f => f.GetProperty("ordem").GetInt32()).ToArray();
+        Assert.Equal(new[] { "ALTURA", "PESO" }, items.Select(f => f.GetProperty("nome").GetString()));
+        Assert.All(items, f => Assert.Equal("MEDIDAS", f.GetProperty("etiquetaPai").GetString()));
+        Assert.All(items, f => Assert.Equal(2, f.GetProperty("coluna").GetInt32()));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MoveSelectedMeasureWithMissingOrStaleSelectionFailsWithoutChangingTheDraft(bool stale)
+    {
+        await using var fixture = new Fixture(SelectedMoveModel);
+        await fixture.Start();
+        await fixture.Session.SetContext(new(0, "1", stale ? "2" : null));
+        fixture.Wire.Push(new { type = "input_audio_buffer.speech_started" });
+        await fixture.Wait(() => fixture.Events.Any(e => e.Name == "SpeechState"));
+        if (stale)
+        {
+            fixture.Call("create-section", "criar_secao", """{"nome":"Aorta","coluna":2,"ordem":0,"grupoOperacao":"criar-aorta","substituirOperacao":false}""");
+            Assert.Equal("ToolCompleted", await fixture.WaitForTool("create-section"));
+        }
+
+        var before = fixture.Stored.CamposScriptJson;
+        var revision = fixture.Stored.ImportedRevision;
+        fixture.Call("move-selected", "mover_medida_selecionada", """{"secaoId":3,"ordem":0,"grupoOperacao":"mover","substituirOperacao":false}""");
+        Assert.Equal("ToolFailed", await fixture.WaitForTool("move-selected"));
+        var failure = fixture.Events.Single(e => e.Name == "ToolFailed").Payload.GetProperty("result");
+        Assert.Contains(stale ? "O modelo mudou" : "Selecione uma medida", failure.GetProperty("message").GetString());
+        Assert.Equal(before, fixture.Stored.CamposScriptJson);
+        Assert.Equal(revision, fixture.Stored.ImportedRevision);
     }
 
     [Fact]
@@ -557,15 +627,18 @@ public class RealtimeVoiceProtocolTests
         private readonly TaskCompletionSource<string> _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly ServiceProvider _provider;
         public IServiceScopeFactory Scopes => _provider.GetRequiredService<IServiceScopeFactory>();
-        public Fixture()
+        public Fixture(string? fields = null, bool imported = false)
         {
             var models = DispatchProxy.Create<IFormulasModelosService, ModelsProxy>(); Service = (ModelsProxy)models;
             var permissions = DispatchProxy.Create<IPermissionService, PermissionsProxy>(); Permissions = (PermissionsProxy)permissions;
             var services = new ServiceCollection().AddSingleton(models).AddSingleton(permissions);
             _provider = services.BuildServiceProvider();
             IVoiceSessionStore store = new InMemoryVoiceSessionStore();
+            fields ??= """{"camposScript":[{"id":1,"tipo":"etiqueta","nome":"DADOS","descricao":"Dados","coluna":1,"ordem":0},{"id":2,"tipo":"numero","nome":"PESO","codVariavel":1,"etiquetaPai":"DADOS","ordem":0}]}""";
             Stored = store.Create(new VoiceSession { Id = Guid.NewGuid(), OwnerUserId = "1", ExpiresAt = DateTime.UtcNow.AddHours(1),
-                CamposScriptJson = """{"camposScript":[{"id":1,"tipo":"etiqueta","nome":"DADOS","descricao":"Dados","coluna":1,"ordem":0},{"id":2,"tipo":"numero","nome":"PESO","codVariavel":1,"etiquetaPai":"DADOS","ordem":0}]}""" });
+                CamposScriptJson = fields, ImportedDocumentJson = imported
+                    ? JsonSerializer.Serialize(StudioJsonImport.Parse(Encoding.UTF8.GetBytes(fields), "Modelo.json", []), StudioDocumentEditor.Json)
+                    : null });
             Session = new RealtimeVoiceSession("connection", User, Stored, 1, "test-only", new RealtimeVoiceOptions(), store,
                 _provider.GetRequiredService<IServiceScopeFactory>(), Emit,
                 default, Log, Wire, _ => Interlocked.Increment(ref EndedCount));
@@ -585,6 +658,8 @@ public class RealtimeVoiceProtocolTests
         }
         private TaskCompletionSource<string> Terminal(string call)
             => _terminals.GetOrAdd(call, _ => new(TaskCreationOptions.RunContinuationsAsynchronously));
+
+        public Task<string> WaitForTool(string call) => Terminal(call).Task.WaitAsync(TimeSpan.FromSeconds(3));
 
         public async Task<CancellationToken> WaitForToolEntry(string call, Task<CancellationToken> entry)
         {

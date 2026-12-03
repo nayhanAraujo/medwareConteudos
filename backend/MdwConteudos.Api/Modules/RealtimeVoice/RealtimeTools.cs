@@ -4,6 +4,9 @@ namespace MdwConteudos.Api.Modules.RealtimeVoice;
 
 public static class RealtimeTools
 {
+    internal const string MoveSelectedMeasure = "mover_medida_selecionada";
+    internal const string MoveSelectedDescription = "Use para mover ou reordenar 'esta medida', 'essa medida', 'a medida selecionada' ou 'este campo', inclusive quando apontado por gesto. O Studio identifica a medida pela seleção no início da fala. Consulte o rascunho para identificar a seção de destino. Para reordenar na própria seção, use a seção que contém a medida selecionada. A posição começa em zero e é calculada sem a medida que será movida.";
+
     public static readonly object NormalityReview = Tool("revisar_normalidade",
         "Para pedidos sobre normalidade, faixa ou referência de uma medida, abra a revisão. Reproduza a instrução do usuário com o nome, os números e a unidade exatamente como falados. Aguarde a confirmação na interface.",
         new { instrucao = Str() }, "instrucao");
@@ -18,8 +21,10 @@ public static class RealtimeTools
         Tool("incluir_medidas", "Inclui medidas do catálogo e dependências. Se já incluída, use mover_medida. Corrigir a inclusão exige o mesmo grupo e substituirOperacao=true.",
             new { grupoOperacao = Str(), substituirOperacao = Bool(), secaoId = Num(), codVariaveis = new { type = "array", items = Num(), minItems = 1, maxItems = 30 } },
             "grupoOperacao", "substituirOperacao", "secaoId", "codVariaveis"),
-        Tool("mover_medida", "Move um campo existente para outra seção/ordem sem duplicá-lo.",
+        Tool("mover_medida", "Move um campo identificado pelo nome na instrução para outra seção/ordem sem duplicá-lo.",
             new { grupoOperacao = Str(), substituirOperacao = Bool(), campoId = Num(), secaoId = Num(), ordem = Num() }, "grupoOperacao", "substituirOperacao", "campoId", "secaoId", "ordem"),
+        Tool(MoveSelectedMeasure, MoveSelectedDescription,
+            new { grupoOperacao = Str(), substituirOperacao = Bool(), secaoId = Num(), ordem = Num() }, "grupoOperacao", "substituirOperacao", "secaoId", "ordem"),
         Tool("desfazer_alteracao", "Desfaz uma alteração reversível do agente, identificada pelo grupoOperacao.", new { grupoOperacao = Str() }, "grupoOperacao"),
         Tool("preparar_salvamento", "Propõe salvar no modelo selecionado pelo usuário. Não salva; exige confirmação pelo botão da interface.", new { nome = Str() }, "nome")
     ];

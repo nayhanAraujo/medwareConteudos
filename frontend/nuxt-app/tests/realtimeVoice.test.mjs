@@ -207,6 +207,18 @@ test('an empty realtime catalog result shows a notice that clears on a later mat
   assert.equal(f.client.measureNotice.value, '')
 })
 
+test('moving a selected measure shows a clear notice on failure and clears it on retry', async () => {
+  const f = fixture(); await f.client.start()
+  const move = { sessionId: 'draft-1', callId: 'move', name: 'mover_medida_selecionada' }
+  f.events.get('ToolStarted')(move)
+  f.events.get('ToolFailed')({ ...move, result: { message: 'Selecione uma medida no modelo e repita a instrução.' } })
+  assert.match(f.client.measureNotice.value, /Selecione uma medida/)
+  assert.equal(f.client.processing.value, false)
+  f.events.get('ToolStarted')({ ...move, callId: 'retry' })
+  assert.equal(f.client.measureNotice.value, '')
+  await f.client.stop()
+})
+
 test('choice events synchronize their draft snapshot before opening suggestions', async () => {
   const received=[]
   const f=fixture({onDraft:value=>received.push(['draft',value.revision]),onChoice:value=>received.push(['choice',value.revision])})

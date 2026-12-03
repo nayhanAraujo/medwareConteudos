@@ -80,7 +80,10 @@ onMounted(async () => {
     />
     <p v-else-if="friendly" role="status" class="mb-3 rounded-lg border border-ds-divider p-3 font-semibold">{{ status }}</p>
     <p v-if="friendly && sectionName" class="mb-3 text-sm">Seção selecionada: <strong>{{ sectionName }}</strong></p>
-    <p v-if="friendly && itemName" class="mb-3 text-sm">Medida selecionada: <strong>{{ itemName }}</strong></p>
+    <div v-if="friendly && itemName" class="mb-3 text-sm">
+      <p>Medida selecionada: <strong>{{ itemName }}</strong></p>
+      <p class="text-ds-muted">Experimente dizer “Mova esta medida para o início da seção atual”.</p>
+    </div>
     <details v-if="friendly && !draftId && !voiceStore.isImported" class="mb-2 text-sm"><summary>Destino para salvar</summary><select v-model="target" aria-label="Modelo de destino" :disabled="connected || starting" class="mt-1 w-full rounded border border-ds-divider bg-ds-surface p-2"><option :value="null">Somente trabalho atual</option><option v-for="model in models" :key="model.codModelo" :value="model.codModelo">{{ model.nome }}</option></select></details>
     <label v-if="!friendly && !draftId && !voiceStore.isImported" class="block text-sm text-ds-text-secondary">Modelo de destino para salvamento (opcional)
       <select v-model="target" :disabled="connected || starting" class="mt-1 mb-3 w-full rounded border border-ds-divider bg-ds-surface p-2">

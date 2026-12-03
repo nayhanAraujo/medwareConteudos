@@ -1,4 +1,5 @@
 using System.Text.Json;
+using MdwConteudos.Api.Modules.RealtimeVoice;
 
 namespace MdwConteudos.Api.Modules.StudioDrafts;
 
@@ -13,13 +14,14 @@ public static class StudioRealtimeAdapter
         Tool("criar_secao", "Cria seção. Posição zero é o início.", new { nome = S(), coluna = N() }, "nome", "coluna"),
         Tool("organizar_secao", "Renomeia ou move seção UUID.", new { secaoId = S(), nome = S(), coluna = N(), posicao = N() }, "secaoId", "nome", "coluna", "posicao"),
         Tool("incluir_medidas", "Inclui IDs de medidas já escolhidas na seção UUID. Para 'aqui', use a seção selecionada.", new { secaoId = S(), ids = new { type = "array", items = N() } }, "secaoId", "ids"),
-        Tool("mover_medida", "Move item UUID para seção UUID.", new { itemId = S(), secaoId = S(), posicao = N() }, "itemId", "secaoId", "posicao"),
+        Tool("mover_medida", "Move uma medida identificada pelo nome na instrução. Use os UUIDs do rascunho.", new { itemId = S(), secaoId = S(), posicao = N() }, "itemId", "secaoId", "posicao"),
+        Tool(RealtimeTools.MoveSelectedMeasure, RealtimeTools.MoveSelectedDescription, new { secaoId = S(), posicao = N() }, "secaoId", "posicao"),
         Tool("desfazer_alteracao", "Desfaz a última operação compatível, preservando outras edições.", new { }),
         Tool("refazer_alteracao", "Refaz a última operação compatível.", new { }),
         Tool("preparar_salvamento", "Solicita revisão e salvamento na interface. Nunca confirma por voz.", new { })
     ];
     public static async Task<object> Execute(StudioDraftService drafts, string id, int owner, string name, JsonElement p, string commandId, long revision,
-        MdwConteudos.Api.Modules.RealtimeVoice.RealtimeSelection? selection, CancellationToken ct, string? group = null)
+        RealtimeSelection? selection, CancellationToken ct, string? group = null)
     {
         if (name == "consultar_rascunho") return new { status = "completed", draft = await drafts.Get(id, owner, ct), selection };
         if (name == "buscar_medidas") return new { status = "completed", candidates = await drafts.Search(p.GetProperty("busca").GetString()!, ct), revision };

@@ -90,7 +90,8 @@ public sealed class RealtimeVoiceSession
         _interactiveChoices = interactiveChoices || persistentId.HasValue;
         _persistentRevision = stored.ImportedRevision;
         _socket = transport ?? new XaiVoiceTransport(key);
-        _draft = new RealtimeDraft(stored.CamposScriptJson, stored.ImportedRevision); _expectedJson = stored.CamposScriptJson;
+        _draft = new RealtimeDraft(stored.ImportedDocumentJson is null ? stored.CamposScriptJson : """{"camposScript":[]}""", stored.ImportedRevision);
+        _expectedJson = stored.CamposScriptJson;
         if (persistentId is null && stored.ImportedDocumentJson is null)
         {
             stored.CamposScriptJson = _expectedJson = _draft.Render();
@@ -246,7 +247,7 @@ public sealed class RealtimeVoiceSession
                 configured = true;
                 Send(new { type = "session.update", session = new
                 {
-                    instructions = "Você monta laudos em português brasileiro por ferramentas. Sempre consulte o rascunho para obter IDs. Para 'esta medida', 'esta seção' ou 'aqui', use somente a seleção retornada para a instrução; se não houver alvo adequado, peça que o usuário selecione. Olá, assistente é uma expressão de ativação: sozinha não autoriza nenhuma ação. Preserve campos não mencionados. Use somente medidas do catálogo e esclareça ambiguidades. Reutilize grupoOperacao e substituirOperacao=true para corrigir a mesma intenção. Uma nova fala pode adicionar outra intenção; não desfaça tudo. Nunca confirme um salvamento: apenas prepare a proposta e aguarde o botão na interface. Não invente dados clínicos. Seja silencioso e conciso.",
+                    instructions = "Você monta laudos em português brasileiro por ferramentas. Sempre consulte o rascunho para obter IDs. Para mover 'esta medida', 'essa medida' ou 'a medida selecionada', execute mover_medida_selecionada quando o destino estiver claro. O Studio resolve a medida que estava selecionada no início da fala. Passe o ID da seção de destino e a posição, sem buscar a medida no catálogo. Para 'esta seção' ou 'aqui', use a seção da seleção retornada. Se faltar seleção ou destino, peça esclarecimento. Só confirme uma alteração depois do sucesso da ferramenta. Olá, assistente é uma expressão de ativação: sozinha não autoriza nenhuma ação. Preserve campos não mencionados. Use somente medidas do catálogo e esclareça ambiguidades. Reutilize grupoOperacao e substituirOperacao=true para corrigir a mesma intenção. Uma nova fala pode adicionar outra intenção; não desfaça tudo. Nunca confirme um salvamento: apenas prepare a proposta e aguarde o botão na interface. Não invente dados clínicos. Seja silencioso e conciso.",
                     turn_detection = new { type = "server_vad", silence_duration_ms = _config.SilenceDurationMs },
                     audio = new { input = new { format = new { type = "audio/pcm", rate = 24000 }, transcription = new { language_hint = "pt-BR", keyterms = _keyterms } } },
                     tools = (_persistentId.HasValue || _stored.ImportedDocumentJson is not null ? StudioRealtimeAdapter.Tools : RealtimeTools.Definitions).Concat(_normalities ? new[] { RealtimeTools.NormalityReview } : Array.Empty<object>())
@@ -428,10 +429,14 @@ public sealed class RealtimeVoiceSession
                 TraceDispatch(call.Id, "started");
                 await _emit("ToolStarted", new { sessionId = Id, callId = call.Id, responseId = call.Response, name = call.Name });
                 using var parsed = JsonDocument.Parse(call.Arguments);
-                if (!_persistentId.HasValue && _stored.ImportedDocumentJson is null && call.Name!="revisar_normalidade") RealtimeTools.Validate(call.Name, parsed.RootElement);
+                var studioDocument = _persistentId.HasValue || _stored.ImportedDocumentJson is not null;
+                if (!studioDocument && call.Name != "revisar_normalidade") RealtimeTools.Validate(call.Name, parsed.RootElement);
                 await using var scope = _scopes.CreateAsyncScope();
                 await RealtimeVoiceManager.AuthorizeAsync(scope.ServiceProvider, _user, false, call.Token);
                 TraceDispatch(call.Id, "authorized");
+                var movesSelection = call.Name == RealtimeTools.MoveSelectedMeasure;
+                var commandName = movesSelection ? "mover_medida" : call.Name;
+                var arguments = movesSelection ? BindSelectedMove(call, parsed.RootElement, studioDocument) : parsed.RootElement;
                 var service = scope.ServiceProvider.GetRequiredService<IFormulasModelosService>();
                 if (call.Name=="revisar_normalidade")
                 {
@@ -446,8 +451,8 @@ public sealed class RealtimeVoiceSession
                     var commandId = Guid.ParseExact(StudioDraftService.Hash($"{Id}:{call.Id}")[..32], "N").ToString();
                     EnsureCurrent(call);
                     result = _choiceGate.CanExecute(call.ChoiceEpoch, call.Name)
-                        ? await StudioRealtimeAdapter.Execute(commands, persistent.ToString(), int.Parse(_stored.OwnerUserId), call.Name,
-                            parsed.RootElement, commandId, call.Revision, call.Selection, call.Token, call.OperationGroup)
+                        ? await StudioRealtimeAdapter.Execute(commands, persistent.ToString(), int.Parse(_stored.OwnerUserId), commandName,
+                            arguments, commandId, call.Revision, call.Selection, call.Token, call.OperationGroup)
                         : new { status = _choiceGate.RequiresDecision(call.ChoiceEpoch) ? "awaiting_user_choice" : "retry_after_search", message = "Aguarde a consulta terminar e, se houver sugestões, a escolha ou o cancelamento na interface. Não adivinhe uma opção." };
                     var payload = JsonSerializer.SerializeToElement(result, StudioDocumentEditor.Json);
                     if (payload.TryGetProperty("draft", out var updated))
@@ -477,7 +482,7 @@ public sealed class RealtimeVoiceSession
                     {
                         var catalog = await service.ListVariaveisAsync(call.Token);
                         EnsureCurrent(call);
-                        var edit = ImportedVoiceEditor.Apply(_stored, new([new(call.Name, parsed.RootElement.Clone())], "Estrutura atualizada por voz.", []), call.Revision, catalog);
+                        var edit = ImportedVoiceEditor.Apply(_stored, new([new(commandName, arguments)], "Estrutura atualizada por voz.", []), call.Revision, catalog);
                         _expectedJson = edit.CamposScriptJson;
                         Interlocked.Exchange(ref _persistentRevision, _stored.ImportedRevision);
                         _store.Update(_stored);
@@ -532,7 +537,8 @@ public sealed class RealtimeVoiceSession
                             lock (_gate)
                             {
                                 EnsureCurrent(call);
-                                result = new { status = "completed", edit = _draft.Apply(call.Name, parsed.RootElement, catalog), campos = _draft.Describe() };
+                                if (movesSelection && _draft.Revision != call.Revision) throw new StudioException(409, "O modelo mudou. Selecione a medida novamente e repita a instrução.");
+                                result = new { status = "completed", edit = _draft.Apply(call.Name, arguments, catalog), campos = _draft.Describe() };
                                 _proposal = null;
                                 _stored.CamposScriptJson = _expectedJson = _draft.Render();
                                 _stored.ImportedRevision = _draft.Revision;
@@ -552,7 +558,7 @@ public sealed class RealtimeVoiceSession
             {
                 result = ex is MeasureInUseException blocked ? new {status = "error", code = blocked.Code, message = blocked.Message, details = blocked.Details} :
                     (object)new { status = "error", message = ex is InvalidOperationException or HubException or StudioException ? ex.Message : "Falha ao executar a ferramenta. Rascunho preservado." };
-                await _emit("ToolFailed", new { sessionId = Id, callId = call.Id, result });
+                await _emit("ToolFailed", new { sessionId = Id, callId = call.Id, name = call.Name, result });
             }
             lock (_gate)
             {
@@ -584,6 +590,33 @@ public sealed class RealtimeVoiceSession
         call.Token.ThrowIfCancellationRequested();
         lock (_gate) if (_groups[call.Group].Generation != call.Generation) throw new OperationCanceledException();
     }
+
+    private static JsonElement BindSelectedMove(Call call, JsonElement arguments, bool studioDocument)
+    {
+        if (call.Selection is not { ItemId: { } itemId })
+            throw new StudioException(400, "Selecione uma medida no modelo e repita a instrução.");
+        if (call.Selection.Revision != call.Revision)
+            throw new StudioException(409, "O modelo mudou. Selecione a medida novamente e repita a instrução.");
+
+        if (studioDocument)
+        {
+            if (arguments.ValueKind != JsonValueKind.Object ||
+                !arguments.TryGetProperty("secaoId", out var section) || section.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(section.GetString()) ||
+                !arguments.TryGetProperty("posicao", out var position) || position.ValueKind != JsonValueKind.Number || !position.TryGetInt32(out var index) || index < 0)
+                throw new StudioException(400, "Informe a seção e a posição de destino da medida selecionada.");
+            return JsonSerializer.SerializeToElement(new { itemId, secaoId = section.GetString(), posicao = index });
+        }
+
+        return JsonSerializer.SerializeToElement(new
+        {
+            campoId = int.Parse(itemId, System.Globalization.CultureInfo.InvariantCulture),
+            secaoId = arguments.GetProperty("secaoId").GetInt32(),
+            ordem = arguments.GetProperty("ordem").GetInt32(),
+            grupoOperacao = arguments.GetProperty("grupoOperacao").GetString(),
+            substituirOperacao = arguments.GetProperty("substituirOperacao").GetBoolean()
+        });
+    }
+
     public async Task SetContext(RealtimeSelection selection)
     {
         var request = Interlocked.Increment(ref _selectionRequest);

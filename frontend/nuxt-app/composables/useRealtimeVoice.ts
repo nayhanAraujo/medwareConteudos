@@ -56,7 +56,7 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
   let sessionId: string | null = null
   const uploads = new Set<Promise<void>>()
   const note = (s: string) => { activity.value = [s, ...activity.value].slice(0, 15) }
-  const actionName = (name: string) => (({consultar_rascunho:'Consultar rascunho', buscar_medidas:'Buscar medidas', criar_secao:'Criar seção', organizar_secao:'Organizar seção', incluir_medidas:'Incluir medidas e dependências', mover_medida:'Mover medida', desfazer_alteracao:'Desfazer alteração', refazer_alteracao:'Refazer alteração', preparar_salvamento:'Preparar salvamento'} as Record<string,string>)[name] || 'Atualizar rascunho')
+  const actionName = (name: string) => (({consultar_rascunho:'Consultar rascunho', buscar_medidas:'Buscar medidas', criar_secao:'Criar seção', organizar_secao:'Organizar seção', incluir_medidas:'Incluir medidas e dependências', mover_medida:'Mover medida', mover_medida_selecionada:'Mover medida selecionada', desfazer_alteracao:'Desfazer alteração', refazer_alteracao:'Refazer alteração', preparar_salvamento:'Preparar salvamento'} as Record<string,string>)[name] || 'Atualizar rascunho')
   const belongs = (e: { sessionId: string }) => e.sessionId === sessionId && (!!options?.draftId?.() || store.sessionId === sessionId)
 
   function audio(frame: ArrayBuffer) {
@@ -340,9 +340,23 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
       }
       store.addHistory({ at: new Date().toISOString(), transcript: e.text, sttSource: 'server', summary: 'Fala recebida em tempo real' })
     })
-    hub.on('ToolStarted', e => { if (belongs(e)) {activeTools.add(e.callId);processing.value=true;note(`Aplicando: ${actionName(e.name)}`)} })
+    hub.on('ToolStarted', e => {
+      if (!belongs(e)) return
+      activeTools.add(e.callId)
+      processing.value = true
+      if (e.name === 'mover_medida_selecionada') measureNotice.value = ''
+      note(`Aplicando: ${actionName(e.name)}`)
+    })
     hub.on('ToolCompleted', e => { if (belongs(e)) {activeTools.delete(e.callId);processing.value=activeTools.size>0;if(e.result?.status==='awaiting_user_choice'){turnPending.value=false;if(detector)waiting()}if(e.name==='revisar_normalidade' && typeof e.result?.instruction==='string')options?.onNormality?.(e.result.instruction);if(e.name==='buscar_medidas')measureNotice.value=e.result?.status==='measure_not_found'?(e.result.message || 'Não encontrei essa medida no catálogo.'):'';note(options?.summarize?.(e.name,e.result) || e.result?.message || `Concluído: ${actionName(e.name)}`)} })
-    hub.on('ToolFailed', e => { if (belongs(e)) {activeTools.delete(e.callId);processing.value=activeTools.size>0;if(e.result?.code==='measure_in_use')options?.onBlocked?.(e.result.details);note(e.result?.message || 'Não foi possível aplicar a ação; o rascunho foi preservado.')} })
+    hub.on('ToolFailed', e => {
+      if (!belongs(e)) return
+      activeTools.delete(e.callId)
+      processing.value = activeTools.size > 0
+      if (e.result?.code === 'measure_in_use') options?.onBlocked?.(e.result.details)
+      const message = e.result?.message || 'Não foi possível aplicar a ação; o rascunho foi preservado.'
+      if (e.name === 'mover_medida_selecionada') measureNotice.value = message
+      else note(message)
+    })
     hub.on('SaveProposed', e => { if (belongs(e) && e.revision === revision.value) proposal.value = e })
     hub.on('SaveCompleted', e => { if (belongs(e)) { saving.value = false; proposal.value = null; note('Modelo salvo no banco.') } })
     hub.on('SaveFailed', e => { if (belongs(e)) { saving.value = false; error.value = e.message } })
