@@ -12,7 +12,22 @@ await mkdir(output, { recursive: true })
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_BROWSER_PATH || undefined })
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } })
 const names = { studio: 'Studio', biblioteca: 'Biblioteca', 'aprovacao-conteudo': 'Aprovação de Conteúdo', conteudos: 'Conteúdos', relatorios: 'Relatórios', paineis: 'Painéis', assistente: 'Assistente', usuarios: 'Usuários', configuracoes: 'Configurações', variaveis: 'Variáveis', formulas: 'Fórmulas', referencias: 'Referências', scripts: 'Scripts', pacotes: 'Pacotes' }
-const catalog = Object.entries(names).flatMap(([domain]) => (domain === 'biblioteca' ? ['visualizar'] : domain === 'studio' ? ['visualizar', 'converter', 'voz'] : ['visualizar', 'criar', 'editar', 'excluir', 'importar', 'exportar', 'ativar']).map(acao => ({ chave: `${domain}.${acao}`, dominio: domain, acao, descricao: ({ visualizar: 'Consultar registros', criar: 'Cadastrar novos registros', editar: 'Modificar registros existentes', excluir: 'Excluir registros' })[acao] || acao, status: -1 })))
+const catalog = Object.entries(names).flatMap(([domain]) => {
+  const actions = domain === 'biblioteca'
+    ? ['visualizar']
+    : domain === 'studio'
+      ? ['visualizar', 'converter', 'voz']
+      : domain === 'configuracoes'
+        ? ['visualizar', 'criar', 'editar', 'excluir', 'exportar_banco']
+        : ['visualizar', 'criar', 'editar', 'excluir', 'importar', 'exportar', 'ativar']
+  return actions.map(acao => ({
+    chave: `${domain}.${acao}`,
+    dominio: domain,
+    acao,
+    descricao: ({ visualizar: 'Consultar registros', criar: 'Cadastrar novos registros', editar: 'Modificar registros existentes', excluir: 'Excluir registros', exportar_banco: 'Exportar banco de dados' })[acao] || acao,
+    status: -1
+  }))
+})
 const profiles = { comum: catalog.filter(x => x.acao === 'visualizar').map(x => x.chave), revisor: catalog.filter(x => ['visualizar', 'criar'].includes(x.acao)).map(x => x.chave) }
 const overrides = { 21: [{ chave: 'relatorios.visualizar', modo: 'NEGAR' }, { chave: 'relatorios.criar', modo: 'PERMITIR' }], 22: [], 23: [] }
 const users = [{ codUsuario: 21, nome: 'Ana Lima', identificacao: 'ana.lima', perfil: 'comum', status: -1 }, { codUsuario: 22, nome: 'João Silva', identificacao: 'joao.silva', perfil: 'revisor', status: -1 }, { codUsuario: 23, nome: 'Administrador', identificacao: 'admin', perfil: 'admin', status: -1 }]

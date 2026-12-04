@@ -2,6 +2,15 @@
   <div>
     <DsPageHeader title="Cadastros básicos" subtitle="Unidades, linguagens, especialidades e códigos universais" icon="gear">
       <template #actions>
+        <DsButton
+          v-if="auth.isAdmin || auth.can('configuracoes', 'exportar_banco')"
+          variant="secondary"
+          size="sm"
+          icon="database-down"
+          to="/configuracoes/exportar-banco"
+        >
+          Exportar banco
+        </DsButton>
         <DsButton v-if="auth.isAdmin" variant="secondary" size="sm" icon="database-gear" to="/configuracoes/firebird">Firebird</DsButton>
       </template>
     </DsPageHeader>

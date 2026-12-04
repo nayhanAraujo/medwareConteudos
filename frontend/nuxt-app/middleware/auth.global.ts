@@ -40,4 +40,9 @@ export default defineNuxtRouteMiddleware((to) => {
   if ((to.path === '/biblioteca/orcamentos' || to.path.startsWith('/biblioteca/orcamentos/')) && !auth.can('orcamentos', 'visualizar')) {
     return abortNavigation(createError({ statusCode: 403, statusMessage: 'Sem permissão para acessar a Central de Orçamentos.' }))
   }
+  if (to.path === '/configuracoes/exportar-banco'
+      && !auth.isAdmin
+      && !auth.can('configuracoes', 'exportar_banco')) {
+    return abortNavigation(createError({ statusCode: 403, statusMessage: 'Sem permissão para exportar banco de dados.' }))
+  }
 })

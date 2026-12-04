@@ -77,6 +77,28 @@ export function useApi() {
     return res.blob()
   }
 
+  async function postStream(path: string, body?: unknown, options: RequestInit = {}): Promise<Response> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      ...(options.headers as Record<string, string> || {})
+    }
+    if (auth.token) headers.Authorization = `Bearer ${auth.token}`
+    const res = await fetch(apiUrl(path), {
+      ...options,
+      method: 'POST',
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body)
+    })
+    if (res.status === 401 && !path.includes('/api/web/auth/login')) {
+      await handleUnauthorized()
+    }
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}))
+      throw failure(data, res.status)
+    }
+    return res
+  }
+
   return {
     request,
     get: <T>(path: string) => request<T>(path),
@@ -87,6 +109,7 @@ export function useApi() {
     del: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
     postForm: <T>(path: string, form: FormData) => requestForm<T>(path, form, 'POST'),
     putForm: <T>(path: string, form: FormData) => requestForm<T>(path, form, 'PUT'),
-    getBlob
+    getBlob,
+    postStream
   }
 }

@@ -42,6 +42,7 @@ public static class PermissionActions
     public const string Voz = "voz";
     public const string Acompanhar = "acompanhar";
     public const string Moderar = "moderar";
+    public const string ExportarBanco = "exportar_banco";
 }
 
 public sealed record PermissionCatalogItem(string Chave, string Dominio, string Acao, string Descricao, int Status);
@@ -376,7 +377,7 @@ public sealed class PermissionService(IFirebirdConnectionFactory db) : IPermissi
             [PermissionDomains.Paineis] = [PermissionActions.Visualizar, PermissionActions.Criar, PermissionActions.Editar, PermissionActions.Excluir, PermissionActions.Exportar, PermissionActions.Ativar],
             [PermissionDomains.Assistente] = [PermissionActions.Visualizar, PermissionActions.Criar, PermissionActions.Editar, PermissionActions.Excluir, PermissionActions.Importar, PermissionActions.Exportar, PermissionActions.Aprovar, PermissionActions.Vincular, PermissionActions.Ativar],
             [PermissionDomains.Usuarios] = [PermissionActions.Visualizar, PermissionActions.Criar, PermissionActions.Editar, PermissionActions.Excluir, PermissionActions.Ativar],
-            [PermissionDomains.Configuracoes] = [PermissionActions.Visualizar, PermissionActions.Criar, PermissionActions.Editar, PermissionActions.Excluir],
+            [PermissionDomains.Configuracoes] = [PermissionActions.Visualizar, PermissionActions.Criar, PermissionActions.Editar, PermissionActions.Excluir, PermissionActions.ExportarBanco],
             [PermissionDomains.Variaveis] = [PermissionActions.Visualizar, PermissionActions.Criar, PermissionActions.Editar, PermissionActions.Excluir, PermissionActions.Importar, PermissionActions.Exportar, PermissionActions.Vincular, PermissionActions.Ativar],
             [PermissionDomains.Formulas] = [PermissionActions.Visualizar, PermissionActions.Criar, PermissionActions.Editar, PermissionActions.Excluir, PermissionActions.Vincular],
             [PermissionDomains.Referencias] = [PermissionActions.Visualizar, PermissionActions.Criar, PermissionActions.Editar, PermissionActions.Excluir, PermissionActions.Importar, PermissionActions.Exportar, PermissionActions.Vincular],
@@ -390,7 +391,9 @@ public sealed class PermissionService(IFirebirdConnectionFactory db) : IPermissi
     }
 
     private static string Description(string domain, string action)
-        => $"{Label(action)} {Label(domain)}";
+        => action == PermissionActions.ExportarBanco
+            ? "Exportar banco de dados"
+            : $"{Label(action)} {Label(domain)}";
 
     private static string Label(string value)
         => value switch
@@ -420,6 +423,7 @@ public sealed class PermissionService(IFirebirdConnectionFactory db) : IPermissi
             "excluir" => "Excluir",
             "importar" => "Importar",
             "exportar" => "Exportar",
+            "exportar_banco" => "Exportar banco de dados",
             "aprovar" => "Aprovar",
             "vincular" => "Vincular",
             "ativar" => "Ativar/inativar",

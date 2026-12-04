@@ -172,7 +172,7 @@ const modulosRef = [
   }
 ]
 
-interface LibraryCard { title: string; desc: string; icon: string; color: string; nuxtPath?: string; domain?: string; adminOnly?: boolean }
+interface LibraryCard { title: string; desc: string; icon: string; color: string; nuxtPath?: string; domain?: string; action?: string; adminOnly?: boolean }
 const moduleSections: { id: string; sectionTitle: string; cards: LibraryCard[] }[] = [
   {
     id: 'relatorios',
@@ -198,6 +198,7 @@ const moduleSections: { id: string; sectionTitle: string; cards: LibraryCard[] }
       { title: 'Clientes', desc: 'Gerencie clientes cadastrados no sistema.', icon: 'bi bi-building', color: '#198754', nuxtPath: '/configuracoes/clientes' },
       { title: 'Permissões', desc: 'Controle de acesso.', icon: 'bi bi-shield-lock', color: '#dc3545', nuxtPath: '/biblioteca/configuracoes/permissoes', domain: 'configuracoes' },
       { title: 'Central de Auditoria', desc: 'Consulte ações dos usuários e alterações nos registros.', icon: 'bi bi-clock-history', color: '#2563eb', nuxtPath: '/biblioteca/configuracoes/auditoria', adminOnly: true },
+      { title: 'Exportar banco de dados', desc: 'Exportação controlada do banco Firebird.', icon: 'bi bi-database-down', color: '#0f766e', nuxtPath: '/configuracoes/exportar-banco', domain: 'configuracoes', action: 'exportar_banco' },
       { title: 'Unidades', desc: 'Unidades de medida.', icon: 'bi bi-rulers', color: '#6c757d', nuxtPath: '/configuracoes', domain: 'configuracoes' },
       { title: 'Especialidades', desc: 'Cadastro de especialidades do banco de referências.', icon: 'bi bi-heart-pulse', color: '#e83e8c', nuxtPath: '/especialidades', domain: 'configuracoes' }
     ]
@@ -207,7 +208,8 @@ const moduleSections: { id: string; sectionTitle: string; cards: LibraryCard[] }
 const contentColors: Record<string, string> = { blue: '#2563eb', green: '#198754', purple: '#7c3aed', orange: '#d97706', gray: '#667085', slate: '#475569', dark: '#1f2937', rose: '#db4772' }
 const visibleContentModules = computed(() => contentModules.filter(card => auth.can(card.domain, 'visualizar')))
 function canOpenCard(card: LibraryCard) {
-  return (!card.adminOnly || auth.isAdmin) && (!card.domain || auth.can(card.domain, 'visualizar'))
+  return (!card.adminOnly || auth.isAdmin)
+    && (!card.domain || auth.can(card.domain, card.action || 'visualizar'))
 }
 const visibleSections = computed(() => moduleSections.map(tab => ({ ...tab, cards: tab.cards.filter(canOpenCard) })).filter(tab => tab.cards.length))
 function canOpenAction(action: BibAction) {

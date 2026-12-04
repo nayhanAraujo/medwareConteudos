@@ -28,7 +28,7 @@ export const permissionModules: PermissionModuleConfig[] = [
   { domain: 'paineis', title: 'Painéis', icon: 'bi-window-stack', actions: ['visualizar', 'criar', 'editar', 'excluir', 'exportar', 'ativar'] },
   { domain: 'assistente', title: 'Assistente', icon: 'bi-wrench-adjustable', actions: ['visualizar', 'criar', 'editar', 'excluir', 'importar', 'exportar', 'aprovar', 'vincular', 'ativar'] },
   { domain: 'usuarios', title: 'Usuários', icon: 'bi-people', actions: ['visualizar', 'criar', 'editar', 'excluir', 'ativar'] },
-  { domain: 'configuracoes', title: 'Configurações', icon: 'bi-gear', actions: ['visualizar', 'criar', 'editar', 'excluir'] },
+  { domain: 'configuracoes', title: 'Configurações', icon: 'bi-gear', actions: ['visualizar', 'criar', 'editar', 'excluir', 'exportar_banco'] },
   { domain: 'variaveis', title: 'Variáveis', icon: 'bi-sliders2-vertical', actions: ['visualizar', 'criar', 'editar', 'excluir', 'importar', 'exportar', 'vincular', 'ativar'] },
   { domain: 'formulas', title: 'Fórmulas', icon: 'bi-flask', actions: ['visualizar', 'criar', 'editar', 'excluir', 'vincular'] },
   { domain: 'referencias', title: 'Referências', icon: 'bi-diagram-3', actions: ['visualizar', 'criar', 'editar', 'excluir', 'importar', 'exportar', 'vincular'] },
@@ -48,6 +48,7 @@ const actionLabels: Record<string, string> = {
   excluir: 'Excluir',
   importar: 'Importar',
   exportar: 'Exportar',
+  exportar_banco: 'Exportar banco de dados',
   aprovar: 'Aprovar',
   vincular: 'Vincular',
   ativar: 'Ativar/Inativar'

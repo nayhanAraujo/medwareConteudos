@@ -1,5 +1,12 @@
 # Regras do projeto para o Codex
 
+## Implantação cliente/servidor
+
+- A aplicação (API/Nuxt) roda no **servidor**; o navegador e, quando aplicável, o Firebird clínico ficam na **máquina do usuário**.
+- Fluxos que gravam ou exportam arquivos devem funcionar acessando o sistema pelo endereço de rede do servidor (não exigir `localhost` na máquina do usuário).
+- Preferir gravação direta em pasta local via File System Access quando o navegador oferecer contexto seguro (HTTPS). Em HTTP na LAN, usar download automático no computador do usuário (pasta de Downloads / destino do navegador), sem bloquear a operação.
+- Conexão ao Firebird do cliente continua sendo feita pelo host/IP detectado na máquina de quem usa o sistema.
+
 ## Banco de dados Firebird
 
 Antes de criar ou alterar tabelas, colunas, índices ou constraints, leia integralmente `docs/PADRAO_BANCO_DADOS.md`. Aplique as regras ao DDL, SQL da aplicação, migradores, testes e documentação da mesma entrega.
