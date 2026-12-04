@@ -4,7 +4,7 @@ using System.Text.RegularExpressions;
 using Dapper;
 using FirebirdSql.Data.FirebirdClient;
 
-namespace MdwConteudos.Api.Modules.ExportarBanco;
+namespace MdwConteudos.Exportacao;
 
 public interface IExportarBancoService
 {
@@ -18,15 +18,21 @@ public interface IExportarBancoService
 
 public sealed class ExportarBancoService : IExportarBancoService
 {
-    public const string DefaultUser = "SYSDBA";
-    public const string DefaultPassword = "masterkey";
     private static readonly Regex TableNamePattern = new("^[A-Z][A-Z0-9_]*$", RegexOptions.Compiled);
+
+    private static readonly FbTransactionOptions SomenteLeitura = new()
+    {
+        TransactionBehavior = FbTransactionBehavior.Read | FbTransactionBehavior.ReadCommitted |
+            FbTransactionBehavior.RecVersion | FbTransactionBehavior.Wait,
+        WaitTimeout = TimeSpan.FromSeconds(15)
+    };
 
     public async Task<ExportarBancoCatalogoResult> ListarCatalogoAsync(ExportarBancoConnectionRequest request, CancellationToken ct)
     {
-        request = WithDefaults(request);
+        request = NormalizeConnection(request);
         Validate(request);
         await using var connection = await OpenAsync(request, ct);
+        await using var transaction = await connection.BeginTransactionAsync(SomenteLeitura, ct);
 
         var tabelas = (await connection.QueryAsync<string>(new CommandDefinition("""
             SELECT TRIM(RDB$RELATION_NAME)
@@ -34,14 +40,14 @@ public sealed class ExportarBancoService : IExportarBancoService
             WHERE COALESCE(RDB$SYSTEM_FLAG, 0) = 0
               AND RDB$VIEW_BLR IS NULL
             ORDER BY 1
-            """, cancellationToken: ct)))
+            """, transaction: transaction, cancellationToken: ct)))
             .Where(name => !string.IsNullOrWhiteSpace(name))
             .Select(name => new ExportarBancoTableItem(name.Trim()))
             .ToList();
 
-        var medicoDisponivel = await TableExistsAsync(connection, "MEDICO", ct)
-            && await ColumnExistsAsync(connection, "MEDICO", "CODMEDICO", ct)
-            && await ColumnExistsAsync(connection, "MEDICO", "NOME", ct);
+        var medicoDisponivel = await TableExistsAsync(connection, transaction, "MEDICO", ct)
+            && await ColumnExistsAsync(connection, transaction, "MEDICO", "CODMEDICO", ct)
+            && await ColumnExistsAsync(connection, transaction, "MEDICO", "NOME", ct);
         var medicos = new List<ExportarBancoMedicoItem>();
         if (medicoDisponivel)
         {
@@ -50,11 +56,10 @@ public sealed class ExportarBancoService : IExportarBancoService
                        TRIM(COALESCE(NOME, '')) AS Nome
                 FROM MEDICO
                 ORDER BY 2, 1
-                """, cancellationToken: ct))).ToList();
+                """, transaction: transaction, cancellationToken: ct))).ToList();
         }
 
-        var summary = $"{request.User!.Trim()}@{request.Host.Trim()}:{request.Port} · {request.Database.Trim()}";
-        return new ExportarBancoCatalogoResult(summary, tabelas, medicoDisponivel, medicos);
+        return new ExportarBancoCatalogoResult("", tabelas, medicoDisponivel, medicos);
     }
 
     public async Task ExportarTabelaAsync(
@@ -63,7 +68,7 @@ public sealed class ExportarBancoService : IExportarBancoService
         Action<string, string> onReady,
         CancellationToken ct)
     {
-        var connectionRequest = WithDefaults(new ExportarBancoConnectionRequest(
+        var connectionRequest = NormalizeConnection(new ExportarBancoConnectionRequest(
             request.Host,
             request.Port,
             request.Database,
@@ -80,10 +85,11 @@ public sealed class ExportarBancoService : IExportarBancoService
         var fileName = $"{tableName}.{(format == "json" ? "json" : "csv")}";
 
         await using var connection = await OpenAsync(connectionRequest, ct);
-        if (!await TableExistsAsync(connection, tableName, ct))
+        await using var transaction = await connection.BeginTransactionAsync(SomenteLeitura, ct);
+        if (!await TableExistsAsync(connection, transaction, tableName, ct))
             throw new ExportarBancoValidationException($"A tabela '{tableName}' não existe neste banco.");
 
-        await using var command = await CreateExportCommandAsync(connection, tableName, request, ct);
+        await using var command = CreateExportCommand(connection, transaction, tableName, request);
         await using var reader = await command.ExecuteReaderAsync(ct);
 
         onReady(fileName, contentType);
@@ -101,14 +107,19 @@ public sealed class ExportarBancoService : IExportarBancoService
         await writer.FlushAsync(ct);
     }
 
-    private static async Task<FbCommand> CreateExportCommandAsync(
-        FbConnection connection,
-        string tableName,
-        ExportarBancoTabelaRequest request,
-        CancellationToken ct)
+    private static FbCommand CreateExportCommand(FbConnection connection, FbTransaction transaction,
+        string tableName, ExportarBancoTabelaRequest request)
     {
         var escopo = NormalizeEscopo(request.Escopo);
+        if (escopo == "medico")
+        {
+            if (request.CodMedico is not > 0)
+                throw new ExportarBancoValidationException("Informe o médico para exportação por médico.");
+            if (!PermiteEscopoMedico(tableName))
+                throw new ExportarBancoValidationException("Esta tabela não está disponível para exportação por médico.");
+        }
         var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandTimeout = 0;
 
         if (escopo == "geral")
@@ -117,23 +128,9 @@ public sealed class ExportarBancoService : IExportarBancoService
             return command;
         }
 
-        if (request.CodMedico is null or <= 0)
-            throw new ExportarBancoValidationException("Informe o médico para exportação por médico.");
-
-        var codMedico = request.CodMedico.Value;
+        var codMedico = request.CodMedico.GetValueOrDefault();
         switch (tableName)
         {
-            case "AGENDA":
-            {
-                var nomeMedico = await ResolverNomeMedicoAsync(connection, codMedico, ct);
-                command.CommandText = """
-                    SELECT *
-                    FROM AGENDA A
-                    WHERE A.UCASE_DESCRICAO CONTAINING @nomeMedico
-                    """;
-                command.Parameters.Add("@nomeMedico", FbDbType.VarChar, 200).Value = nomeMedico;
-                break;
-            }
             case "AGENDAMENTO":
                 command.CommandText = """
                     SELECT *
@@ -197,27 +194,10 @@ public sealed class ExportarBancoService : IExportarBancoService
                 command.CommandText = $"SELECT * FROM {tableName}";
                 break;
             default:
-                // Demais tabelas selecionadas: exportação completa.
-                command.CommandText = $"SELECT * FROM {tableName}";
-                break;
+                throw new ExportarBancoValidationException("Esta tabela não está disponível para exportação por médico.");
         }
 
         return command;
-    }
-
-    private static async Task<string> ResolverNomeMedicoAsync(FbConnection connection, int codMedico, CancellationToken ct)
-    {
-        var nome = await connection.ExecuteScalarAsync<string?>(new CommandDefinition("""
-            SELECT TRIM(COALESCE(NOME, ''))
-            FROM MEDICO
-            WHERE CODMEDICO = @codMedico
-            """, new { codMedico }, cancellationToken: ct));
-
-        if (string.IsNullOrWhiteSpace(nome))
-            throw new ExportarBancoValidationException($"Médico {codMedico} não encontrado.");
-
-        // UCASE_DESCRICAO + CONTAINING: usa o nome em maiúsculas sem espaços extras.
-        return nome.Trim().ToUpperInvariant();
     }
 
     private static string NormalizeEscopo(string? escopo)
@@ -433,10 +413,13 @@ public sealed class ExportarBancoService : IExportarBancoService
         return needsQuotes ? QuoteCsv(value) : value;
     }
 
+    public static bool NomeTabelaValido(string? nome) => nome is { Length: > 0 and <= 63 } && TableNamePattern.IsMatch(nome);
+    public static bool PermiteEscopoMedico(string tabela) => tabela is "AGENDAMENTO" or "MEDICO" or "PACIENTE" or "LAUDO" or "HISTORICOLAUDO" or "STATUSAGENDAMENTO" or "OPERADORA" or "PROCEDIMENTO" or "PLANOOPERADORA";
+
     private static string NormalizeTableName(string? tableName)
     {
         var normalized = (tableName ?? string.Empty).Trim().ToUpperInvariant();
-        if (!TableNamePattern.IsMatch(normalized))
+        if (!NomeTabelaValido(normalized))
             throw new ExportarBancoValidationException("Nome de tabela inválido.");
         return normalized;
     }
@@ -449,12 +432,11 @@ public sealed class ExportarBancoService : IExportarBancoService
         return normalized;
     }
 
-    private static ExportarBancoConnectionRequest WithDefaults(ExportarBancoConnectionRequest request)
+    private static ExportarBancoConnectionRequest NormalizeConnection(ExportarBancoConnectionRequest request)
         => request with
         {
             Host = string.IsNullOrWhiteSpace(request.Host) ? "127.0.0.1" : request.Host.Trim(),
-            User = string.IsNullOrWhiteSpace(request.User) ? DefaultUser : request.User.Trim(),
-            Password = string.IsNullOrWhiteSpace(request.Password) ? DefaultPassword : request.Password,
+            User = request.User?.Trim(),
             Charset = string.IsNullOrWhiteSpace(request.Charset) ? "ISO8859_1" : request.Charset.Trim()
         };
 
@@ -462,6 +444,8 @@ public sealed class ExportarBancoService : IExportarBancoService
     {
         if (string.IsNullOrWhiteSpace(request.Host) || string.IsNullOrWhiteSpace(request.Database))
             throw new ExportarBancoValidationException("Host, porta e caminho do banco são obrigatórios.");
+        if (string.IsNullOrWhiteSpace(request.User) || string.IsNullOrEmpty(request.Password))
+            throw new ExportarBancoValidationException("Informe as credenciais de leitura do Firebird.");
         if (request.Port is < 1 or > 65535)
             throw new ExportarBancoValidationException("A porta deve estar entre 1 e 65535.");
     }
@@ -481,6 +465,7 @@ public sealed class ExportarBancoService : IExportarBancoService
             {
                 firstFailure ??= ex;
                 await connection.DisposeAsync();
+                ct.ThrowIfCancellationRequested();
             }
         }
 
@@ -491,16 +476,16 @@ public sealed class ExportarBancoService : IExportarBancoService
             firstFailure);
     }
 
-    private static async Task<bool> TableExistsAsync(FbConnection connection, string tableName, CancellationToken ct)
+    private static async Task<bool> TableExistsAsync(FbConnection connection, FbTransaction transaction, string tableName, CancellationToken ct)
         => await connection.ExecuteScalarAsync<int>(new CommandDefinition(
-            "SELECT COUNT(*) FROM RDB$RELATIONS WHERE TRIM(RDB$RELATION_NAME)=@name AND COALESCE(RDB$SYSTEM_FLAG,0)=0",
-            new { name = tableName.Trim().ToUpperInvariant() },
+            "SELECT COUNT(*) FROM RDB$RELATIONS WHERE TRIM(RDB$RELATION_NAME)=@name AND COALESCE(RDB$SYSTEM_FLAG,0)=0 AND RDB$VIEW_BLR IS NULL",
+            new { name = tableName.Trim().ToUpperInvariant() }, transaction,
             cancellationToken: ct)) > 0;
 
-    private static async Task<bool> ColumnExistsAsync(FbConnection connection, string tableName, string columnName, CancellationToken ct)
+    private static async Task<bool> ColumnExistsAsync(FbConnection connection, FbTransaction transaction, string tableName, string columnName, CancellationToken ct)
         => await connection.ExecuteScalarAsync<int>(new CommandDefinition(
             "SELECT COUNT(*) FROM RDB$RELATION_FIELDS WHERE TRIM(RDB$RELATION_NAME)=@table AND TRIM(RDB$FIELD_NAME)=@column",
-            new { table = tableName.Trim().ToUpperInvariant(), column = columnName.Trim().ToUpperInvariant() },
+            new { table = tableName.Trim().ToUpperInvariant(), column = columnName.Trim().ToUpperInvariant() }, transaction,
             cancellationToken: ct)) > 0;
 
     private static string BuildConnectionString(ExportarBancoConnectionRequest request, string charset)

@@ -349,6 +349,12 @@ using (var scope = app.Services.CreateScope())
     await AuditSchema.ValidateAsync(auditScope.ServiceProvider.GetRequiredService<IFirebirdConnectionFactory>());
     await OrcamentoSchema.ValidateAsync(auditScope.ServiceProvider.GetRequiredService<IFirebirdConnectionFactory>());
 }
+if (app.Services.GetRequiredService<ExportacaoArquivos>().Habilitado)
+{
+    using var exportacaoScope = app.Services.CreateScope();
+    await ExportacaoSchema.ValidateAsync(exportacaoScope.ServiceProvider.GetRequiredService<IFirebirdConnectionFactory>(), CancellationToken.None);
+    app.Services.GetRequiredService<ExportacaoArquivos>().ValidarDiretorio();
+}
 await HomologacaoTestUser.EnsureAsync(app);
 app.UseForwardedHeaders();
 if (app.Environment.IsProduction())

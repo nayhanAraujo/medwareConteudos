@@ -7,4 +7,6 @@
   <Folder Name="/Testes/">
     <Project Path="ConversorHtml.Tests/ConversorHtml.Tests.csproj" />
   </Folder>
+  <Project Path="MdwConteudos.ConectorExportacao/MdwConteudos.ConectorExportacao.csproj" />
+  <Project Path="MdwConteudos.Exportacao/MdwConteudos.Exportacao.csproj" />
 </Solution>

@@ -1,4 +1,4 @@
-namespace MdwConteudos.Api.Modules.ExportarBanco;
+namespace MdwConteudos.Exportacao;
 
 public sealed record ExportarBancoConnectionRequest(
     string Host,

@@ -1,0 +1,7 @@
+<Project Sdk="WixToolset.Sdk/4.0.6">
+  <PropertyGroup>
+    <OutputName>MdwConteudos.ConectorExportacao</OutputName>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <DefineConstants>Versao=$(Versao);Publicacao=$(Publicacao)</DefineConstants>
+  </PropertyGroup>
+</Project>

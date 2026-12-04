@@ -1,0 +1,24 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="MDW Conteúdos - Conector de Exportação" Manufacturer="Medware"
+           Version="$(var.Versao)" UpgradeCode="494AD754-C2D3-484E-9372-D08A2401CE79" Scope="perMachine" Language="1046">
+    <MajorUpgrade DowngradeErrorMessage="Já existe uma versão mais recente do conector instalada." Schedule="afterInstallInitialize" />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="MDW Conteúdos Conector Exportação">
+        <Component Id="ConectorWindows" Guid="130DEB07-949C-40E2-B496-B1A7B29CF73F" Bitness="always64">
+          <File Id="ConectorExe" Source="$(var.Publicacao)\MdwConteudos.ConectorExportacao.exe" KeyPath="yes" />
+          <ServiceInstall Id="InstalarConector" Name="MdwConteudosConectorExportacao"
+                          DisplayName="MDW Conteúdos - Conector de Exportação"
+                          Description="Processa pedidos de exportação Firebird do MDW Conteúdos."
+                          Type="ownProcess" Start="auto" ErrorControl="normal" Vital="yes"
+                          Account="NT AUTHORITY\LocalService" />
+          <ServiceControl Id="ControlarConector" Name="MdwConteudosConectorExportacao"
+                          Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+    <Feature Id="Exportacao" Title="Conector de Exportação" Level="1">
+      <ComponentRef Id="ConectorWindows" />
+    </Feature>
+  </Package>
+</Wix>

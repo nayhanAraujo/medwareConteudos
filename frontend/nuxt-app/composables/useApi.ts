@@ -63,7 +63,7 @@ export function useApi() {
     return data as T
   }
 
-  async function getBlob(path: string, options: RequestInit = {}): Promise<Blob> {
+  async function getStream(path: string, options: RequestInit = {}): Promise<Response> {
     const headers: Record<string, string> = {}
     if (auth.token) headers.Authorization = `Bearer ${auth.token}`
     const res = await fetch(apiUrl(path), { ...options, headers: { ...headers, ...options.headers } })
@@ -74,7 +74,7 @@ export function useApi() {
       const data = await res.json().catch(() => ({}))
       throw failure(data, res.status)
     }
-    return res.blob()
+    return res
   }
 
   async function postStream(path: string, body?: unknown, options: RequestInit = {}): Promise<Response> {
@@ -109,7 +109,8 @@ export function useApi() {
     del: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
     postForm: <T>(path: string, form: FormData) => requestForm<T>(path, form, 'POST'),
     putForm: <T>(path: string, form: FormData) => requestForm<T>(path, form, 'PUT'),
-    getBlob,
+    getStream,
+    getBlob: async (path: string, options?: RequestInit) => (await getStream(path, options)).blob(),
     postStream
   }
 }

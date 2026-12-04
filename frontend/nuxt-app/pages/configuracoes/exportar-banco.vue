@@ -20,34 +20,39 @@
         <section class="rounded-2xl border border-gray-200 bg-white/80 p-5 space-y-4">
           <h2 class="font-semibold text-lg">Conexão Firebird</h2>
 
-          <DsInput
-            id="exportar-banco-caminho"
-            v-model="connection.database"
-            label="Caminho do banco"
-            required
-            autocomplete="off"
-            placeholder="C:\dados\BANCO.FDB"
-          />
-
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <DsInput
-              v-model="connection.port"
-              label="Porta"
-              type="number"
-              required
-              autocomplete="off"
-            />
-            <DsInput
-              v-model="connection.host"
-              label="Host"
-              required
-              readonly
-              autocomplete="off"
-            />
+          <div class="grid gap-4 md:grid-cols-2">
+            <label class="grid gap-1 text-sm font-medium">
+              Modo
+              <select v-model="modo" :disabled="busy || exportando" class="rounded-lg border p-2">
+                <option value="conector">Conector Windows</option>
+                <option value="direto">Conexão direta (localhost da API)</option>
+              </select>
+            </label>
+            <label v-if="modo === 'conector'" class="grid gap-1 text-sm font-medium">
+              Conector
+              <select v-model="fonteId" :disabled="busy || exportando" class="rounded-lg border p-2">
+                <option :value="null">Selecione um conector vinculado</option>
+                <option v-for="fonte in fontes" :key="fonte.id" :value="fonte.id">{{ fonte.nome }} · Cliente {{ fonte.cliente }}</option>
+              </select>
+            </label>
+            <label v-else class="grid gap-1 text-sm font-medium">
+              Fonte local
+              <select v-model="fonteDireta" :disabled="busy || exportando" class="rounded-lg border p-2">
+                <option :value="null">Selecione uma fonte localhost</option>
+                <option v-for="(fonte, index) in fontesDiretas" :key="index" :value="fonte">{{ fonte.nome }} · {{ fonte.host }}:{{ fonte.port }}</option>
+              </select>
+            </label>
           </div>
 
+          <DsAlert v-if="modo === 'conector' && fontesCarregadas && !fontes.length" variant="info">
+            {{ conectorHabilitado ? 'Nenhum conector ativado foi vinculado à sua conta.' : 'O conector Windows está desabilitado neste ambiente.' }}
+          </DsAlert>
+          <DsAlert v-if="modo === 'direto' && fontesCarregadas && !fontesDiretas.length" variant="info">
+            Nenhuma fonte localhost foi habilitada na configuração da API.
+          </DsAlert>
+          <ExportacaoConectoresAdmin v-if="auth.isAdmin && conectorHabilitado" @alterado="carregarFontes" />
           <div class="flex flex-wrap gap-2">
-            <DsButton :disabled="busy" icon="plug" @click="carregarCatalogo">
+            <DsButton :disabled="busy || exportando || (modo === 'conector' ? !fonteId : !fonteDireta)" icon="plug" @click="carregarCatalogo">
               {{ busy ? 'Conectando...' : 'Conectar e listar tabelas' }}
             </DsButton>
           </div>
@@ -281,8 +286,6 @@ interface CatalogoResult {
 }
 interface ApiEnvelope<T> { success: boolean; data: T }
 
-const DEFAULT_USER = 'SYSDBA'
-const DEFAULT_PASSWORD = 'masterkey'
 const TABELAS_PADRAO = [
   'AGENDA',
   'AGENDAMENTO',
@@ -295,6 +298,7 @@ const TABELAS_PADRAO = [
   'PROCEDIMENTO',
   'STATUSAGENDAMENTO'
 ] as const
+const TABELAS_MEDICO = TABELAS_PADRAO.filter(tabela => tabela !== 'AGENDA')
 
 const auth = useAuthStore()
 const api = useApi()
@@ -318,76 +322,99 @@ const progressoExportacao = ref('')
 const resumoExportacao = ref('')
 const erroExportacao = ref('')
 let exportAbort: AbortController | null = null
-let pastaExportacao: FileSystemDirectoryHandle | null = null
+let catalogoAbort: AbortController | null = null
 
 const medicoAberto = ref(false)
 const medicoQuery = ref('')
 const medicoHighlight = ref(0)
 
-const connection = reactive({
-  host: '',
-  port: '3052',
-  database: ''
-})
-const ordemPadrao = new Map(TABELAS_PADRAO.map((nome, index) => [nome, index]))
+interface FonteConector { id: number; nome: string; cliente: number }
+interface FonteDireta { nome: string; host: string; port: number; database: string }
+interface EstadoPedido {
+  id: number
+  estado: string
+  tabelasConcluidas: number
+  erro?: string
+  catalogo?: CatalogoResult
+}
+const baseExportacao = '/api/web/exportar-banco'
+const baseConector = baseExportacao + '/conector'
+const modo = ref<'conector' | 'direto'>('conector')
+const fonteId = ref<number | null>(null)
+const fonteDireta = ref<FonteDireta | null>(null)
+const fontes = ref<FonteConector[]>([])
+const fontesDiretas = ref<FonteDireta[]>([])
+const fontesCarregadas = ref(false)
+const conectorHabilitado = ref(false)
+const ordemPadrao = new Map<string, number>(TABELAS_PADRAO.map((nome, index) => [nome, index]))
+const errosPedido: Record<string, string> = {
+  conexao: 'O conector não conseguiu acessar o Firebird. Confira a configuração local.',
+  validacao: 'O conector recusou as tabelas ou o escopo escolhido.',
+  limite: 'O pedido ultrapassou 100 MiB. Selecione menos tabelas.',
+  upload: 'O portal rejeitou o arquivo recebido.',
+  conector_interrompido: 'O conector ficou indisponível durante a exportação.'
+}
 
-onMounted(() => {
-  void preencherHostAutomatico()
-})
-
-async function preencherHostAutomatico() {
-  if (connection.host.trim()) return
+async function carregarFontes() {
   try {
-    const response = await $fetch<{ success: boolean; data: { ip: string } }>('/api/exportar-banco/cliente-ip')
-    const ip = response.data?.ip?.trim()
-    if (ip && !connection.host.trim()) {
-      connection.host = ip
-      return
-    }
-  } catch {
-    // fallback abaixo
+    const [remoto, direto] = await Promise.all([
+      api.get<ApiEnvelope<{ habilitado: boolean; fontes: FonteConector[] }>>(baseConector + '/fontes'),
+      api.get<ApiEnvelope<FonteDireta[]>>(baseExportacao + '/direto/fontes')
+    ])
+    fontes.value = remoto.data.fontes
+    fontesDiretas.value = direto.data
+    conectorHabilitado.value = remoto.data.habilitado
+    if (!fonteId.value || !fontes.value.some(fonte => fonte.id === fonteId.value))
+      fonteId.value = fontes.value[0]?.id ?? null
+    if (!fonteDireta.value)
+      fonteDireta.value = fontesDiretas.value[0] ?? null
+    if (!fontesCarregadas.value && !fontes.value.length && fontesDiretas.value.length)
+      modo.value = 'direto'
+    fontesCarregadas.value = true
+  } catch (caught) {
+    error.value = caught instanceof Error ? caught.message : 'Não foi possível listar as fontes.'
   }
-
-  const localIp = await detectarIpLocalWebRtc()
-  if (localIp && !connection.host.trim())
-    connection.host = localIp
-  else if (!connection.host.trim())
-    connection.host = '127.0.0.1'
 }
 
-function detectarIpLocalWebRtc(): Promise<string | null> {
-  if (!import.meta.client || typeof RTCPeerConnection === 'undefined')
-    return Promise.resolve(null)
+onMounted(() => { if (canAccess.value) void carregarFontes() })
+onBeforeUnmount(() => { exportAbort?.abort(); catalogoAbort?.abort() })
 
-  return new Promise(resolve => {
-    const hosts = new Set<string>()
-    let settled = false
-    const finish = () => {
-      if (settled) return
-      settled = true
-      try { pc.close() } catch { /* ignore */ }
-      const lan = [...hosts].find(ip => /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(ip))
-      resolve(lan || [...hosts][0] || null)
-    }
+watch([modo, fonteId, fonteDireta], () => {
+  catalogoAbort?.abort()
+  exportAbort?.abort()
+  summary.value = ''
+  catalogoCarregado.value = false
+  tabelas.value = []
+  selecionadas.value = []
+  medicos.value = []
+  medicoDisponivel.value = false
+  codMedico.value = ''
+  medicoQuery.value = ''
+})
 
-    const pc = new RTCPeerConnection({ iceServers: [] })
-    pc.createDataChannel('')
-    pc.onicecandidate = event => {
-      const candidate = event.candidate?.candidate
-      if (!candidate) {
-        finish()
-        return
-      }
-      const match = candidate.match(/(\d{1,3}(?:\.\d{1,3}){3})/)
-      if (match?.[1] && match[1] !== '0.0.0.0') hosts.add(match[1])
+async function pedirAoConector(payload: object, abort: AbortController, progresso?: (estado: EstadoPedido) => void) {
+  const fonte = fonteId.value
+  if (fonte === null) throw new Error('Selecione um conector.')
+  const criado = await api.post<ApiEnvelope<{ id: number }>>(baseConector + '/fontes/' + fonte + '/pedidos', payload)
+  const path = baseConector + '/pedidos/' + criado.data.id
+  try {
+    while (true) {
+      if (abort.signal.aborted) throw new DOMException('Cancelado', 'AbortError')
+      const { data } = await api.request<ApiEnvelope<EstadoPedido>>(path, { signal: abort.signal })
+      progresso?.(data)
+      if (data.estado === 'concluido') return data
+      if (data.estado === 'falha') throw new Error(errosPedido[data.erro ?? ''] ?? 'Não foi possível concluir o pedido.')
+      if (data.estado === 'cancelado') throw new DOMException('Cancelado', 'AbortError')
+      if (data.estado === 'expirado') throw new Error('O pedido expirou. Confira se o conector está online.')
+      await aguardar(1500)
     }
-    pc.createOffer()
-      .then(offer => pc.setLocalDescription(offer))
-      .catch(() => finish())
-    window.setTimeout(finish, 1500)
-  })
+  } catch (caught) {
+    if (abort.signal.aborted) {
+      try { await api.del(path) } catch { /* O pedido pode já ter terminado. */ }
+    }
+    throw caught
+  }
 }
-
 const norm = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim()
 
 const tabelasDisponiveis = computed(() => {
@@ -453,26 +480,6 @@ watch(escopo, value => {
   selecionarPadroes()
 })
 
-function connectionPayload() {
-  return {
-    host: connection.host.trim(),
-    port: Number(connection.port),
-    database: connection.database.trim(),
-    user: DEFAULT_USER,
-    password: DEFAULT_PASSWORD,
-    charset: 'ISO8859_1'
-  }
-}
-
-function validateConnection() {
-  const value = connectionPayload()
-  if (!value.database || !value.host)
-    throw new Error('Informe o caminho do banco e o host.')
-  if (!Number.isInteger(value.port) || value.port < 1 || value.port > 65535)
-    throw new Error('Informe uma porta válida entre 1 e 65535.')
-  return value
-}
-
 function abrirMedico() {
   medicoAberto.value = true
   medicoQuery.value = ''
@@ -520,16 +527,21 @@ async function carregarCatalogo() {
   error.value = ''
   summary.value = ''
   busy.value = true
+  const abort = new AbortController()
+  catalogoAbort = abort
   try {
-    const payload = validateConnection()
-    const response = await api.post<ApiEnvelope<CatalogoResult>>('/api/web/exportar-banco/catalogo', payload)
-    const data = response.data
-    summary.value = data.summary
+    const data = modo.value === 'conector'
+      ? (await pedirAoConector({ tipo: 'catalogo' }, abort)).catalogo
+      : (await api.request<ApiEnvelope<CatalogoResult>>(baseExportacao + '/catalogo', {
+          method: 'POST', body: JSON.stringify(fonteDireta.value), signal: abort.signal
+        })).data
+    if (!data || abort.signal.aborted) return
+    summary.value = modo.value === 'conector' ? 'Conector Windows' : data.summary
     tabelas.value = data.tabelas || []
     medicos.value = data.medicos || []
     medicoDisponivel.value = !!data.medicoDisponivel
     const existentes = new Set(tabelas.value.map(item => item.nome.toUpperCase()))
-    selecionadas.value = TABELAS_PADRAO.filter(nome => existentes.has(nome))
+    selecionadas.value = (escopo.value === 'medico' ? TABELAS_MEDICO : TABELAS_PADRAO).filter(nome => existentes.has(nome))
       .map(nome => tabelas.value.find(item => item.nome.toUpperCase() === nome)!.nome)
     filtroTabela.value = ''
     catalogoCarregado.value = true
@@ -542,16 +554,13 @@ async function carregarCatalogo() {
     medicos.value = []
     medicoDisponivel.value = false
     selecionadas.value = []
-    const message = caught instanceof Error ? caught.message : 'Não foi possível conectar ao Firebird.'
-    const port = connection.port.trim() || '3050'
-    error.value = /firewall/i.test(message)
-      ? message
-      : `${message} Se o Firebird estiver nesta máquina, libere a porta ${port} no Firewall do Windows.`
+    if (!abort.signal.aborted)
+      error.value = caught instanceof Error ? caught.message : 'Não foi possível listar o catálogo.'
   } finally {
+    catalogoAbort = null
     busy.value = false
   }
 }
-
 function alternarTodasFiltradas(event: Event) {
   const checked = (event.target as HTMLInputElement).checked
   const nomes = tabelasFiltradas.value.map(item => item.nome)
@@ -565,7 +574,7 @@ function alternarTodasFiltradas(event: Event) {
 
 function nomesTabelasPadraoDisponiveis() {
   const existentes = new Set(tabelas.value.map(item => item.nome.toUpperCase()))
-  return TABELAS_PADRAO
+  return (escopo.value === 'medico' ? TABELAS_MEDICO : TABELAS_PADRAO)
     .filter(nome => existentes.has(nome))
     .map(nome => tabelas.value.find(item => item.nome.toUpperCase() === nome)!.nome)
 }
@@ -645,7 +654,7 @@ function baixarBlob(blob: Blob, fileName: string) {
   document.body.appendChild(anchor)
   anchor.click()
   anchor.remove()
-  URL.revokeObjectURL(url)
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000)
 }
 
 function aguardar(ms: number) {
@@ -664,14 +673,10 @@ async function onExportarClick() {
     return
   }
 
-  let connection
-  try {
-    connection = validateConnection()
-  } catch (caught) {
-    erroExportacao.value = caught instanceof Error ? caught.message : 'Conexão inválida.'
+  if (modo.value === 'conector' && selecionadas.value.length > 128) {
+    erroExportacao.value = 'Selecione até 128 tabelas por pedido.'
     return
   }
-
   if (escopo.value === 'medico') {
     if (!medicoDisponivel.value) {
       erroExportacao.value = 'Este banco não permite exportação por médico.'
@@ -693,12 +698,45 @@ async function onExportarClick() {
     pasta = null
   }
 
-  pastaExportacao = pasta
-  await executarExportacao(connection, pasta)
+  if (modo.value === 'conector') await executarConector(pasta)
+  else if (fonteDireta.value) await executarExportacao(fonteDireta.value, pasta)
+}
+
+async function executarConector(pasta: FileSystemDirectoryHandle | null) {
+  exportando.value = true
+  const abort = new AbortController()
+  exportAbort = abort
+  progressoExportacao.value = 'Aguardando o conector...'
+  try {
+    const resultado = await pedirAoConector({
+      tipo: 'exportacao',
+      tabelas: [...selecionadas.value],
+      formato: formatoExportacao.value,
+      escopo: escopo.value,
+      codMedico: escopo.value === 'medico' ? Number(codMedico.value) : null
+    }, abort, estado => {
+      if (estado.estado === 'executando')
+        progressoExportacao.value = `Gerando arquivos: ${estado.tabelasConcluidas}/${selecionadas.value.length} tabelas.`
+    })
+    progressoExportacao.value = 'Baixando o pacote...'
+    const response = await api.getStream(baseConector + '/pedidos/' + resultado.id + '/arquivo', { signal: abort.signal })
+    const fileName = `exportacao-${resultado.id}.zip`
+    if (pasta) await gravarRespostaNaPasta(pasta, fileName, response)
+    else baixarBlob(await response.blob(), fileName)
+    resumoExportacao.value = pasta ? 'Pacote salvo na pasta escolhida.' : 'Download do pacote iniciado.'
+  } catch (caught) {
+    if (abort.signal.aborted || (caught instanceof DOMException && caught.name === 'AbortError'))
+      resumoExportacao.value = 'Exportação cancelada.'
+    else erroExportacao.value = caught instanceof Error ? caught.message : 'Falha na exportação.'
+  } finally {
+    exportando.value = false
+    exportAbort = null
+    progressoExportacao.value = ''
+  }
 }
 
 async function executarExportacao(
-  connection: ReturnType<typeof connectionPayload>,
+  connection: FonteDireta,
   pasta: FileSystemDirectoryHandle | null
 ) {
   const formato = formatoExportacao.value
@@ -768,7 +806,6 @@ async function executarExportacao(
   } finally {
     exportando.value = false
     exportAbort = null
-    pastaExportacao = null
   }
 }
 </script>
