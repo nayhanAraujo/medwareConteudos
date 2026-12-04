@@ -62,6 +62,9 @@ public static class StudioDocumentEditor
                 var source = doc.Secoes.FirstOrDefault(s => s.Itens.Any(i => i.Id == itemId)) ?? throw new StudioException(400, "Campo não encontrado.");
                 var item = source.Itens.First(i => i.Id == itemId); source.Itens.Remove(item);
                 target.Itens.Insert(Math.Clamp(p.GetProperty("position").GetInt32(), 0, target.Itens.Count), item); break;
+            case "moveItems":
+                MoveItems(doc, Section(), p);
+                break;
             case "deleteItem":
                 itemId = Text("itemId"); source = doc.Secoes.FirstOrDefault(s => s.Itens.Any(i => i.Id == itemId)) ?? throw new StudioException(400, "Campo não encontrado.");
                 source.Itens.RemoveAll(i => i.Id == itemId); break;
@@ -100,6 +103,29 @@ public static class StudioDocumentEditor
         var structural = Validate(doc, catalog).FirstOrDefault(e => e.Code is "duplicate" or "cycle");
         if (structural is not null) throw new StudioException(400, structural.Message);
         return doc;
+    }
+
+    private static void MoveItems(StudioDocument doc, StudioSection target, JsonElement payload)
+    {
+        if (!payload.TryGetProperty("itemIds", out var selected) || selected.ValueKind != JsonValueKind.Array ||
+            selected.GetArrayLength() is < 1 or > 500 || selected.EnumerateArray().Any(id => id.ValueKind != JsonValueKind.String))
+            throw new StudioException(400, "Selecione de 1 a 500 medidas para mover.");
+        var ids = selected.EnumerateArray().Select(id => id.GetString()!).ToHashSet();
+        if (ids.Count != selected.GetArrayLength()) throw new StudioException(400, "Uma medida foi selecionada mais de uma vez.");
+
+        var items = doc.Secoes.OrderBy(section => section.Coluna).SelectMany(section => section.Itens)
+            .Where(item => ids.Contains(item.Id)).ToArray();
+        if (items.Length != ids.Count) throw new StudioException(409, "A seleção mudou. Confira as medidas e tente novamente.");
+
+        if (!payload.TryGetProperty("beforeItemId", out var anchor) || anchor.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+            throw new StudioException(400, "Informe a posição de destino.");
+        var before = anchor.GetString();
+        if (before is not null && (ids.Contains(before) || !target.Itens.Any(item => item.Id == before)))
+            throw new StudioException(409, "Escolha uma posição fora das medidas selecionadas na seção de destino.");
+
+        foreach (var section in doc.Secoes) section.Itens.RemoveAll(item => ids.Contains(item.Id));
+        var position = before is null ? target.Itens.Count : target.Itens.FindIndex(item => item.Id == before);
+        target.Itens.InsertRange(position, items);
     }
 
     public static void Shape(StudioDocument document)

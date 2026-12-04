@@ -39,9 +39,9 @@ public sealed class StudioTemporaryCommandsController(IVoiceSessionStore store,I
         if(session is null||session.OwnerUserId!=owner)return NotFound(new {message="Trabalho não encontrado ou expirado."});
         if(!Guid.TryParse(request.CommandId,out _)||request.Operation is not ("remove" or "undo" or "redo" or "move" or "setNormality")||request.ItemIds is null||request.ItemIds.Length>500||request.ItemIds.Any(i=>string.IsNullOrEmpty(i)||i.Length>120)||request.Operation=="remove"&&request.ItemIds.Length==0)
             throw new StudioException(400,"Operação manual inválida.");
-        if(request.Operation == "move" && (request.ItemIds.Length != 1 || string.IsNullOrWhiteSpace(request.SectionId)
+        if(request.Operation == "move" && (request.ItemIds.Length == 0 || string.IsNullOrWhiteSpace(request.SectionId)
             || request.SectionId.Length > 120 || request.BeforeItemId?.Length > 120))
-            throw new StudioException(400,"Informe uma medida e uma seção de destino válidas.");
+            throw new StudioException(400,"Informe as medidas e uma seção de destino válida.");
         if(realtime.IsActive(id))throw new StudioException(409,"Pause e encerre a conexão de voz antes da edição manual.");
         var catalog=await models.ListVariaveisAsync(ct);
         var sha=StudioDraftService.Hash(request);
@@ -130,24 +130,24 @@ public sealed class StudioTemporaryCommandsController(IVoiceSessionStore store,I
         var document = imported ? ImportedVoiceEditor.Document(session)
             : StudioJsonImport.Parse(System.Text.Encoding.UTF8.GetBytes(session.CamposScriptJson), "modelo.json", catalog);
         bool Matches(StudioImportedElement? element, string id) => element?.Properties["id"]?.ToString() == id;
-        var item = document.Secoes.SelectMany(section => section.Itens)
-            .SingleOrDefault(item => item.Id == request.ItemIds[0] || Matches(item.Imported, request.ItemIds[0]))
-            ?? throw new StudioException(400, "Medida não encontrada.");
+        var allItems = document.Secoes.SelectMany(section => section.Itens).ToArray();
+        var itemIds = request.ItemIds.Select(id => allItems.FirstOrDefault(item => item.Id == id)?.Id
+            ?? allItems.SingleOrDefault(item => Matches(item.Imported, id))?.Id
+            ?? throw new StudioException(409, "A seleção mudou. Confira as medidas e tente novamente.")).ToArray();
         var target = document.Secoes.SingleOrDefault(section => section.Id == request.SectionId || Matches(section.Imported, request.SectionId!))
             ?? throw new StudioException(400, "Seção de destino não encontrada.");
-        var remaining = target.Itens.Where(candidate => candidate.Id != item.Id).ToList();
-        var position = request.BeforeItemId is null ? remaining.Count
-            : remaining.FindIndex(candidate => candidate.Id == request.BeforeItemId || Matches(candidate.Imported, request.BeforeItemId));
-        if(position < 0) throw new StudioException(409, "A posição de destino mudou. Confira o modelo e tente novamente.");
+        var beforeItemId = request.BeforeItemId is null ? null
+            : target.Itens.FirstOrDefault(item => item.Id == request.BeforeItemId)?.Id
+                ?? target.Itens.SingleOrDefault(item => Matches(item.Imported, request.BeforeItemId))?.Id
+                ?? throw new StudioException(409, "A posição de destino mudou. Confira o modelo e tente novamente.");
+        var payload = JsonSerializer.SerializeToElement(new { itemIds, sectionId = target.Id, beforeItemId });
+        var after = StudioDocumentEditor.Apply(document, new(request.CommandId, session.ImportedRevision, "moveItems", payload), catalog);
         if(imported)
         {
-            ImportedVoiceEditor.Apply(session, new([new("mover_medida", JsonSerializer.SerializeToElement(new {
-                itemId = item.Id, secaoId = target.Id, posicao = position }))], "Medida movida.", []), session.ImportedRevision, catalog);
+            ImportedVoiceEditor.Commit(session, after, [..session.ImportedUndo, session.ImportedDocumentJson!], [], catalog);
         }
         else
         {
-            var after = StudioDocumentEditor.Apply(document, new(request.CommandId, session.ImportedRevision, "moveItem",
-                JsonSerializer.SerializeToElement(new { itemId = item.Id, sectionId = target.Id, position })), catalog);
             var json = StudioJsonImport.Export(after);
             StudioDependencyGuard.EnsureVoice(session.CamposScriptJson, json, catalog);
             session.CamposScriptJson = json;

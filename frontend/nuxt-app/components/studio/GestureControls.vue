@@ -91,21 +91,21 @@ function updateNavigation(hand: GestureHand, aspect: number, ratio: number | nul
   const hitPoint = pose === 'palm' ? palm : point
   const hit = document.elementFromPoint(hitPoint.x, hitPoint.y)
   if (pose === 'palm' && (scrolling.value || (hit && model?.contains(hit)))) {
-    const result = navigation.sample('palm', palm, timestamp, true)
+    const result = navigation.sample('palm', palm, timestamp, 'palm')
     progress.value = result.progress
     scrolling.value = result.scrolling
     scrollSpeed = result.speed
     outline.value = null
     return
   }
-  const target = pose === 'point' ? hit?.closest<HTMLElement>('[data-gesture-select]') : null
+  const target = pose === 'point' || pose === 'uncertain-point' ? hit?.closest<HTMLElement>('[data-gesture-select]') : null
   const sectionId = target?.dataset.gestureSelect
   if (!target || !sectionId || !model?.contains(target)) {
     resetNavigation()
     return
   }
   const itemId = target.dataset.gestureSelectItem
-  const result = navigation.sample(JSON.stringify([sectionId, itemId]), point, timestamp)
+  const result = navigation.sample(JSON.stringify([sectionId, itemId]), point, timestamp, pose === 'point' ? 'point' : 'uncertain-point')
   outline.value = target.getBoundingClientRect()
   progress.value = result.progress
   scrolling.value = false
@@ -216,7 +216,7 @@ function updateHand(hand: GestureHand | null, timestamp: number, aspect: number)
     line.value = null
     if (move && valid && dragRevision === props.revision && !blocked()) emit('move', move)
   }
-  if (sourceId || action === 'grab' || action === 'release') resetNavigation()
+  if (sourceId || pinch.isClosed() || action === 'release') resetNavigation()
   else updateNavigation(hand, aspect, ratio, timestamp, smooth)
 }
 
@@ -336,7 +336,8 @@ function escape(event: KeyboardEvent) {
   if (event.key === 'Escape') reset()
 }
 
-watch(() => [props.revision, props.suspended, props.pinchSuspended, props.model], reset, { flush: 'sync' })
+watch(() => [props.revision, props.suspended, props.model], reset, { flush: 'sync' })
+watch(() => props.pinchSuspended, suspended => { if (suspended && grabbed.value) reset() }, { flush: 'sync' })
 watch(precision, reset, { flush: 'sync' })
 onMounted(() => {
   screen = matchMedia(zone)
@@ -395,7 +396,8 @@ onBeforeUnmount(() => {
     </template>
     <details><summary>Como usar os gestos</summary>
       <ul class="mt-2 list-disc space-y-1 pl-5">
-        <li>Aponte e mantenha o indicador sobre uma medida ou título para selecionar.</li>
+        <li>Mantenha o indicador sobre a medida até aparecer “Selecionada” na linha. Depois, diga “Mova esta medida…”</li>
+        <li>Para selecionar uma seção, mantenha o indicador sobre o título.</li>
         <li>Abra a palma sobre o modelo, aguarde a ativação e mova a mão para cima ou para baixo para rolar.</li>
         <li>Faça uma pinça sobre a medida e solte os dedos no destino para movê-la. Use Esc para cancelar.</li>
       </ul>
@@ -405,14 +407,18 @@ onBeforeUnmount(() => {
   <Teleport to="body">
     <div v-if="cursor" aria-hidden="true" class="pointer-events-none fixed inset-0 z-40 overflow-hidden text-ds-primary-accent">
       <div v-if="outline" class="absolute rounded outline-2 outline-current"
+        :class="progress > 0 && progress < 1 ? 'outline-solid' : 'outline-dashed text-ds-muted'"
         :style="{ left: outline.left + 'px', top: outline.top + 'px', width: outline.width + 'px', height: outline.height + 'px' }" />
       <div v-if="line" class="absolute h-1 -translate-y-1/2 rounded bg-current shadow"
         :style="{ left: line.x + 'px', top: line.y + 'px', width: line.width + 'px' }" />
       <div class="absolute size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-current shadow"
         :class="{ 'bg-current': grabbed }" :style="{ left: cursor.x + 'px', top: cursor.y + 'px' }" />
-      <div v-if="progress > 0 && progress < 1" class="absolute h-1 w-8 -translate-x-1/2 overflow-hidden rounded bg-ds-surface"
-        :style="{ left: cursor.x + 'px', top: cursor.y + 13 + 'px' }">
-        <div class="h-full bg-current" :style="{ width: progress * 100 + '%' }" />
+      <div v-if="progress > 0 && progress < 1" class="absolute -translate-x-1/2 rounded border border-ds-divider bg-ds-surface px-2 py-1 text-xs text-ds-text shadow"
+        :style="{ left: `clamp(100px, ${cursor.x}px, calc(100vw - 100px))`, top: `min(${cursor.y + 13}px, calc(100vh - 40px))` }">
+        {{ outline ? 'Continue apontando' : 'Mantenha a palma aberta' }}
+        <div class="mt-1 h-1 overflow-hidden rounded bg-ds-surface-elevated">
+          <div class="h-full bg-ds-primary-accent" :style="{ width: progress * 100 + '%' }" />
+        </div>
       </div>
     </div>
   </Teleport>

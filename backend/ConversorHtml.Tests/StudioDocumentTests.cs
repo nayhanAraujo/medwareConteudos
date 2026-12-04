@@ -32,6 +32,21 @@ public class StudioDocumentTests
     }
 
     [Fact]
+    public void GroupMoveUsesCanvasOrderAndCanBeUndoneAsOneCommand()
+    {
+        var left = new StudioSection(Guid.NewGuid().ToString(), "Esquerda", 1, [new(Guid.NewGuid().ToString(), 1)]);
+        var right = new StudioSection(Guid.NewGuid().ToString(), "Direita", 2,
+            [new(Guid.NewGuid().ToString(), null, "Título visual"), new(Guid.NewGuid().ToString(), 2)]);
+        var document = Empty() with { Secoes = [right, left] };
+        var ids = new[] { right.Itens[1].Id, left.Itens[0].Id };
+        var moved = StudioDocumentEditor.Apply(document, Command("moveItems", new { itemIds = ids, sectionId = right.Id, beforeItemId = right.Itens[0].Id }), Catalog);
+        Assert.Empty(moved.Secoes[1].Itens);
+        Assert.Equal(new[] { ids[1], ids[0], right.Itens[0].Id }, moved.Secoes[0].Itens.Select(item => item.Id));
+        var undo = StudioDocumentEditor.Reverse(moved, document, moved);
+        Assert.Equal(JsonSerializer.Serialize(document), JsonSerializer.Serialize(undo));
+    }
+
+    [Fact]
     public void UndoAndRedoPreserveUnrelatedLaterEdits()
     {
         var before = WithSection();

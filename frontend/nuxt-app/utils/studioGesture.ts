@@ -1,4 +1,5 @@
 export type MeasureMove = { sourceId: string; sectionId: string; beforeItemId: string | null }
+export type MeasureGroupMove = { itemIds: string[]; sectionId: string; beforeItemId: string | null }
 export type GesturePoint = { x: number; y: number }
 export type GestureSelection = { sectionId: string; itemId?: string }
 type Landmark = GesturePoint & { z: number }
@@ -9,6 +10,7 @@ export const minimumNavigationPalm = 0.085
 const holdMs = 100
 const closeRatio = 0.34
 const openRatio = 0.48
+const pointingPauseMs = 150
 
 export type HandBounds = { left: number; top: number; right: number; bottom: number }
 
@@ -107,11 +109,11 @@ export function createPinch() {
     return state === 'closed' ? 'grab' : 'release'
   }
 
-  return { reset, sample }
+  return { reset, sample, isClosed: () => state === 'closed' }
 }
 
 export function navigationPose(hand: GestureHand, aspect: number, ratio: number | null) {
-  if (ratio === null || ratio < openRatio || !hand[0] || !hand[9]) return null
+  if (ratio === null || ratio <= closeRatio || !hand[0] || !hand[9]) return null
   const distance = (a: GesturePoint, b: GesturePoint) => Math.hypot((a.x - b.x) * aspect, a.y - b.y)
   const palm = distance(hand[0], hand[9])
   if (palm < minimumNavigationPalm) return null
@@ -121,8 +123,11 @@ export function navigationPose(hand: GestureHand, aspect: number, ratio: number 
     const extension = (distance(root, tip) - distance(root, joint)) / palm
     return extension > 0.25 ? 'extended' : extension < 0.12 ? 'folded' : 'uncertain'
   })
-  if (fingers.every(finger => finger === 'extended')) return 'palm'
-  if (fingers[0] === 'extended' && fingers.slice(1).every(finger => finger === 'folded')) return 'point'
+  if (fingers.every(finger => finger === 'extended')) return ratio >= openRatio ? 'palm' : null
+  const otherFingers = fingers.slice(1)
+  const folded = otherFingers.filter(finger => finger === 'folded').length
+  if (fingers[0] === 'extended' && folded >= 2 && !otherFingers.includes('extended')) return 'point'
+  if (fingers[0] !== 'folded' && !otherFingers.includes('extended')) return 'uncertain-point'
   return null
 }
 
@@ -132,28 +137,39 @@ export function createGestureNavigation() {
   let anchor: GesturePoint | null = null
   let committed = false
   let lastFrame: number | null = null
+  let uncertainSince: number | null = null
+  let progress = 0
 
   function reset() {
     target = null
     anchor = null
     committed = false
     lastFrame = null
+    uncertainSince = null
+    progress = 0
   }
 
-  function sample(key: string | null, point: GesturePoint, timestamp: number, palm = false) {
+  function sample(key: string, point: GesturePoint, timestamp: number, pose: 'point' | 'uncertain-point' | 'palm' = 'point') {
     if (lastFrame !== null && timestamp - lastFrame > trackingGapMs) reset()
-    lastFrame = timestamp
-    if (!key) {
-      reset()
-      return { progress: 0, selected: false, scrolling: false, speed: 0 }
+    if (pose === 'uncertain-point') {
+      uncertainSince ??= lastFrame ?? timestamp
+      if (key !== target || timestamp - uncertainSince > pointingPauseMs) reset()
+      else lastFrame = timestamp
+      return { progress, selected: false, scrolling: false, speed: 0 }
     }
-    if (key !== target || !anchor || (!committed && Math.hypot(point.x - anchor.x, point.y - anchor.y) > (palm ? 24 : 20))) {
+    if (uncertainSince !== null && timestamp - uncertainSince > pointingPauseMs) reset()
+    lastFrame = timestamp
+    const palm = pose === 'palm'
+    if (key !== target || !anchor || (palm && !committed && Math.hypot(point.x - anchor.x, point.y - anchor.y) > 24)) {
       target = key
       anchor = point
       since = timestamp
       committed = false
+    } else if (uncertainSince !== null) {
+      since += timestamp - uncertainSince
     }
-    const progress = Math.min(1, (timestamp - since) / (palm ? 350 : 600))
+    uncertainSince = null
+    progress = Math.min(1, (timestamp - since) / (palm ? 350 : 600))
     const selected = !palm && !committed && progress === 1
     committed ||= progress === 1
     const delta = point.y - anchor.y
@@ -176,4 +192,21 @@ export function resolveMeasureMove(
   const previous = source.id === sectionId ? source.items.indexOf(sourceId) : -1
   const position = previous >= 0 && previous < index ? index - 1 : index
   return position === previous ? null : position
+}
+
+export function canMoveMeasureGroup(
+  sections: readonly { id: string; items: readonly string[] }[],
+  { itemIds, sectionId, beforeItemId }: MeasureGroupMove
+) {
+  const destination = sections.find(section => section.id === sectionId)
+  const selected = new Set(itemIds)
+  if (!destination || !itemIds.length || selected.size !== itemIds.length) return false
+
+  const group = sections.flatMap(section => section.items).filter(id => selected.has(id))
+  if (group.length !== selected.size) return false
+  const remaining = destination.items.filter(id => !selected.has(id))
+  const position = beforeItemId === null ? remaining.length : remaining.indexOf(beforeItemId)
+  if (position < 0) return false
+  remaining.splice(position, 0, ...group)
+  return remaining.length !== destination.items.length || remaining.some((id, index) => id !== destination.items[index])
 }

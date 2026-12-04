@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { GestureSelection } from '~/utils/studioGesture'
+import type { GestureSelection, MeasureGroupMove, MeasureMove } from '~/utils/studioGesture'
 import type { CampoScript } from '~/types/voice'
 
 const props = defineProps<{
@@ -13,49 +13,59 @@ const props = defineProps<{
   movable?: boolean
   selection?: GestureSelection | null
   dragContext?: string
+  dragRevision?: number
+  groupMoveActive?: boolean
+  moveDisabled?: boolean
   destinations?: { id: string; title: string }[]
 }>()
-const emit=defineEmits<{normality:[id:string];remove:[sourceId:string];move:[value:{sourceId:string;sectionId:string;beforeItemId:string|null}]}>()
-const dragging = ref<string | null>(null)
+const emit=defineEmits<{normality:[id:string];remove:[sourceId:string];move:[value:MeasureMove];moveGroup:[value:MeasureGroupMove]}>()
+const marked = defineModel<string[]>('marked', { default: () => [] })
+const dragging = ref<string[]>([])
+const movementDisabled = computed(() => props.moveDisabled ?? props.disabled)
 const dropTarget = ref<string | null>(null)
-function clearDrag() { dragging.value = null; dropTarget.value = null }
+function clearDrag() { dragging.value = []; dropTarget.value = null }
 onMounted(() => document.addEventListener('dragend', clearDrag, true))
 onBeforeUnmount(() => document.removeEventListener('dragend', clearDrag, true))
 const destination = ref<Record<string, string>>({})
 const dragType = 'application/x-studio-measure'
 
 function startDrag(event: DragEvent, field: CampoScript) {
-  if (!props.movable || props.disabled || field.id == null || !event.dataTransfer) { event.preventDefault(); return }
-  dragging.value = String(field.id)
+  if (!props.movable || movementDisabled.value || field.id == null || !event.dataTransfer) { event.preventDefault(); return }
+  const id = String(field.id)
+  dragging.value = props.groupMoveActive && marked.value.includes(id) ? [...marked.value] : [id]
   event.dataTransfer.effectAllowed = 'move'
-  event.dataTransfer.setData(dragType, JSON.stringify({ sourceId: dragging.value, context: props.dragContext }))
+  event.dataTransfer.setData(dragType, JSON.stringify({ itemIds: dragging.value, context: props.dragContext, revision: props.dragRevision }))
 }
 function allowDrop(event: DragEvent, sectionId?: string | null, beforeItemId: string | null = null) {
-  if (props.movable && !props.disabled && event.dataTransfer?.types.includes(dragType)) {
+  if (props.movable && !movementDisabled.value && event.dataTransfer?.types.includes(dragType)) {
     event.preventDefault()
     event.dataTransfer.dropEffect = 'move'
     dropTarget.value = sectionId ? sectionId + ':' + (beforeItemId ?? 'end') : null
   }
 }
 function move(sourceId: string, sectionId: string | null, beforeItemId: string | null) {
-  if (props.disabled || !props.movable || !sectionId || sourceId === beforeItemId) return
+  if (movementDisabled.value || !props.movable || !sectionId || sourceId === beforeItemId) return
   emit('move', { sourceId, sectionId, beforeItemId })
 }
 function drop(event: DragEvent, sectionId: string | null, beforeItemId: string | null = null) {
-  if (!props.movable || props.disabled || !event.dataTransfer) return
+  if (!props.movable || movementDisabled.value || !event.dataTransfer || !sectionId) { clearDrag(); return }
   try {
     const payload = JSON.parse(event.dataTransfer.getData(dragType))
-    if (payload.context === props.dragContext && typeof payload.sourceId === 'string') move(payload.sourceId, sectionId, beforeItemId)
+    const ids = payload.itemIds
+    if (payload.context !== props.dragContext || payload.revision !== props.dragRevision || !Array.isArray(ids) ||
+      !ids.length || !ids.every(id => typeof id === 'string') || ids.includes(beforeItemId)) return
+    if (ids.length === 1) move(ids[0], sectionId, beforeItemId)
+    else emit('moveGroup', { itemIds: ids, sectionId, beforeItemId })
   } catch { /* Other drag sources do not modify the model. */ }
-  clearDrag()
+  finally { clearDrag() }
 }
 
 const grouped = computed(() => {
-  const sections: Array<{ id: string | null; title: string; fields: CampoScript[] }> = []
+  const sections: Array<{ id: string | null; title: string; order: number; fields: CampoScript[] }> = []
   const byToken = new Map<string, typeof sections[number]>()
   for (const campo of props.campos) if (campo.tipo === 'etiqueta') {
     const title = campo.descricao ?? campo.nome ?? 'Seção'
-    const section = { id: campo.id == null ? null : String(campo.id), title: props.friendly ? title : `${title} · coluna ${campo.coluna ?? 1}`, fields: [] as CampoScript[] }
+    const section = { id: campo.id == null ? null : String(campo.id), title: props.friendly ? title : `${title} · coluna ${campo.coluna ?? 1}`, order: Number(campo.ordem ?? 0), fields: [] as CampoScript[] }
     sections.push(section); if (campo.nome) byToken.set(campo.nome, section)
   }
   let current: typeof sections[number] | null = null
@@ -69,13 +79,13 @@ const grouped = computed(() => {
     const parent = campo.etiquetaPai ? byToken.get(campo.etiquetaPai) : current
     if (parent) { parent.fields.push(campo); continue }
     if (!current) {
-      current = { id: null, title: 'Campos', fields: [] }
+      current = { id: null, title: 'Campos', order: 0, fields: [] }
       sections.push(current)
     }
     current.fields.push(campo)
   }
 
-  return sections
+  return (props.movable ? sections.sort((a, b) => a.order - b.order) : sections)
     .map(section => ({ ...section, fields: [...section.fields].sort((a, b) => Number(a.ordem ?? 0) - Number(b.ordem ?? 0)) }))
 })
 </script>
@@ -98,13 +108,15 @@ const grouped = computed(() => {
             :data-gesture-section="movable && field.id != null ? section.id : null"
             :data-gesture-item="movable && section.id ? field.id : null"
             :data-gesture-next="section.fields[fi + 1]?.id"
-            :draggable="movable && !disabled && field.id != null"
-            @dragstart="startDrag($event, field)" @dragend="dragging = null"
+            :draggable="movable && !movementDisabled && field.id != null"
+            @dragstart="startDrag($event, field)" @dragend="clearDrag"
             @dragover="allowDrop($event, section.id, String(field.id))" @dragleave.self="dropTarget = null" @drop.stop.prevent="drop($event, section.id, String(field.id))"
-            :class="{ 'rounded ring-1 ring-ds-primary-accent': highlighted?.includes(String(field.id)) || (selection?.sectionId === section.id && selection?.itemId === String(field.id)), 'opacity-50': dragging === String(field.id), 'studio-drop-before': dropTarget === section.id + ':' + field.id }"
+            :class="{ 'rounded ring-1 ring-ds-primary-accent': highlighted?.includes(String(field.id)) || marked.includes(String(field.id)) || (selection?.sectionId === section.id && selection?.itemId === String(field.id)), 'opacity-50': dragging.includes(String(field.id)), 'studio-drop-before': dropTarget === section.id + ':' + field.id }"
             class="flex flex-wrap items-center gap-2 text-sm text-ds-text-secondary"
           >
+            <input v-if="movable && groupMoveActive && section.id && field.etiquetaPai && field.id != null" v-model="marked" type="checkbox" :value="String(field.id)" :disabled="movementDisabled" :aria-label="`Marcar ${field.descricao || field.nome || 'medida'} para mover em grupo`" @click.stop>
             <span class="flex-1 text-ds-text">{{ field.descricao }}</span>
+            <span v-if="selection?.sectionId === section.id && selection?.itemId === String(field.id)" class="inline-flex items-center gap-1 rounded-full border border-current px-2 py-0.5 text-xs font-semibold text-ds-primary-accent"><i class="bi bi-check-lg" aria-hidden="true" />Selecionada</span>
             <i v-if="movable" class="bi bi-grip-vertical" aria-hidden="true" title="Arraste para mover" />
             <span v-if="field.nome&&!friendly" class="rounded bg-ds-surface-elevated px-1.5 py-0.5 text-xs font-mono">{{ field.nome }}</span>
             <span v-if="field.tipo&&!friendly" class="text-xs text-ds-muted">({{ field.tipo }})</span>
@@ -125,14 +137,14 @@ const grouped = computed(() => {
             <details v-if="movable && field.id != null" class="w-full text-xs" @dragstart.stop.prevent>
               <summary>Mover {{ field.descricao || 'medida' }}</summary>
               <div class="my-2 flex flex-wrap gap-2">
-                <button type="button" :disabled="disabled || fi === 0 || !section.id" class="rounded border border-ds-divider p-2"
+                <button type="button" :disabled="movementDisabled || fi === 0 || !section.id" class="rounded border border-ds-divider p-2"
                   @click="move(String(field.id), section.id, String(section.fields[fi - 1]?.id))">Subir</button>
-                <button type="button" :disabled="disabled || fi === section.fields.length - 1 || !section.id" class="rounded border border-ds-divider p-2"
+                <button type="button" :disabled="movementDisabled || fi === section.fields.length - 1 || !section.id" class="rounded border border-ds-divider p-2"
                   @click="move(String(field.id), section.id, section.fields[fi + 2]?.id == null ? null : String(section.fields[fi + 2]?.id))">Descer</button>
-                <select v-model="destination[String(field.id)]" :disabled="disabled" :aria-label="`Destino de ${field.descricao || 'medida'}`" class="rounded border border-ds-divider bg-ds-surface p-2">
+                <select v-model="destination[String(field.id)]" :disabled="movementDisabled" :aria-label="`Destino de ${field.descricao || 'medida'}`" class="rounded border border-ds-divider bg-ds-surface p-2">
                   <option value="" disabled>Escolha a seção</option><option v-for="target in destinations" :key="target.id" :value="target.id">{{ target.title }}</option>
                 </select>
-                <button type="button" :disabled="disabled || !destination[String(field.id)]" class="rounded border border-ds-divider p-2"
+                <button type="button" :disabled="movementDisabled || !destination[String(field.id)]" class="rounded border border-ds-divider p-2"
                   @click="move(String(field.id), destination[String(field.id)] || null, null)">Mover para o fim</button>
               </div>
             </details>

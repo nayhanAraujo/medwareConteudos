@@ -3,7 +3,7 @@ import type { StudioNormality, StudioDraft, StudioSection, StudioItem, StudioVar
 import { describeVoiceChange, type VoiceChangeSection } from '~/utils/voiceChange'
 import {normalitySummary,normalityOrigin} from '~/utils/studioNormality'
 import type {RemovalBlock} from '~/utils/studioDependencies'
-import { resolveMeasureMove, type MeasureMove } from '~/utils/studioGesture'
+import { canMoveMeasureGroup, resolveMeasureMove, type MeasureGroupMove, type MeasureMove } from '~/utils/studioGesture'
 const props=defineProps<{normalities?:boolean;guided?:boolean;realtimeAvailable?:boolean;gesturesEnabled?:boolean}>()
 const { api, draft, entries, history, catalog, problems, busy, error, blocked, sync, pending, selectedSection, selectedItem, preview, outdated, accept, refreshDetails, list, open, create, send, reconcile, discardPending, generate } = useStudioDraft()
 const { confirm, toast, chooseConversionFormat } = useStudioSwal()
@@ -76,7 +76,10 @@ const { choices, choiceSection, choiceBusy, choiceError, choiceStale, choiceCode
 const found = ref<StudioVariable[] | null>(null)
 const bank = ref(false)
 const bankPosition = reactive({x: 20, y: 100})
-const drag = ref<{sectionId?: string; itemId?: string; ids?: number[]} | null>(null)
+const drag = ref<{sectionId?: string; itemIds?: string[]; revision?: number; ids?: number[]} | null>(null)
+const groupMoveActive = ref(false)
+const markedMeasures = ref<string[]>([])
+const moveDisabled = computed(() => busy.value || !!pending.value || !!draft.value?.archived || voiceMutating.value || !!choices.value || (voiceMode.value === 'steps' && voiceActive.value))
 const feedback = useVoiceFeedback()
 const highlight = feedback.highlighted
 const lastChange = feedback.message
@@ -91,7 +94,10 @@ watch(() => draft.value?.document, document => {
   const section = document?.secoes.find(s => s.id === selectedSection.value)
   if (!section) selectedSection.value = null
   if (!section?.itens.some(item => item.id === selectedItem.value)) selectedItem.value = null
+  const ids = new Set(document?.secoes.flatMap(section => section.itens.map(item => item.id)))
+  markedMeasures.value = markedMeasures.value.filter(id => ids.has(id))
 })
+watch(() => draft.value?.id, () => { groupMoveActive.value = false; markedMeasures.value = []; endDrag() })
 
 const gestureModel = ref<HTMLElement | null>(null)
 const voiceMutating = ref(false)
@@ -101,9 +107,19 @@ const gesturesSuspended = computed(() => {
     return 'Gestos pausados até concluir a ação em andamento.'
   }
 })
-function markDrop(sectionId: string, position: number) {
-  if (!drag.value || (!drag.value.itemId && !drag.value.ids) || busy.value || pending.value) return
-  dropTarget.value = sectionId + ':' + position
+function startMeasureDrag(event: DragEvent, itemId: string) {
+  if (moveDisabled.value || !draft.value || !event.dataTransfer) { event.preventDefault(); return }
+  const itemIds = groupMoveActive.value && markedMeasures.value.includes(itemId) ? [...markedMeasures.value] : [itemId]
+  drag.value = { itemIds, revision: draft.value.revision }
+  event.dataTransfer.effectAllowed = 'move'
+  event.dataTransfer.setData('application/x-studio-measure', itemId)
+}
+function markDrop(section: StudioSection, position: number) {
+  const payload = drag.value
+  if (!payload || busy.value || pending.value) return
+  const before = section.itens[position]?.id
+  const valid = payload.ids || (payload.itemIds && !moveDisabled.value && draft.value?.revision === payload.revision && (!before || !payload.itemIds.includes(before)))
+  dropTarget.value = valid ? section.id + ':' + position : null
 }
 function endDrag() { drag.value = null; dropTarget.value = null }
 function snapshot(document: StudioDraft['document']): VoiceChangeSection[] {
@@ -213,14 +229,29 @@ async function removeItem(item: StudioItem) {
 async function drop(section: StudioSection, position: number) {
   const payload = drag.value; endDrag()
   if (!payload) return
-  if (payload.itemId) await moveMeasure({ sourceId: payload.itemId, sectionId: section.id, beforeItemId: section.itens[position]?.id ?? null })
-  else if (payload.ids) await add(payload.ids, section.id)
+  if (payload.ids) { await add(payload.ids, section.id); return }
+  if (!payload.itemIds || draft.value?.revision !== payload.revision) return
+  const target = { sectionId: section.id, beforeItemId: section.itens[position]?.id ?? null }
+  if (payload.itemIds.length === 1) await moveMeasure({ sourceId: payload.itemIds[0]!, ...target })
+  else await moveMeasureGroup({ itemIds: payload.itemIds, ...target })
 }
 async function moveMeasure(move: MeasureMove) {
-  if (!draft.value || busy.value || pending.value || draft.value.archived || voiceMutating.value) return
+  if (!draft.value || moveDisabled.value) return
   const sections = draft.value.document.secoes.map(section => ({ id: section.id, items: section.itens.map(item => item.id) }))
   const position = resolveMeasureMove(sections, move)
   if (position !== null) await send('moveItem', { itemId: move.sourceId, sectionId: move.sectionId, position })
+}
+async function moveMeasureGroup(move: MeasureGroupMove) {
+  const current = draft.value
+  if (!current || moveDisabled.value) return
+  const sections = [1, 2].flatMap(column => current.document.secoes.filter(section => section.coluna === column))
+    .map(section => ({ id: section.id, items: section.itens.map(item => item.id) }))
+  if (!canMoveMeasureGroup(sections, move)) return
+  await send('moveItems', move)
+  if (!pending.value && !error.value && draft.value?.id === current.id && draft.value.revision > current.revision) {
+    markedMeasures.value = []
+    feedback.show(move.itemIds, `${move.itemIds.length} medidas movidas.`)
+  }
 }
 async function deleteDraft() {
   if (!draft.value) return
@@ -407,6 +438,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
       </aside>
       <div ref="gestureModel" :class="guided?'voice-workspace-model space-y-4 rounded-xl border border-ds-divider bg-ds-surface-elevated p-3':'space-y-4'">
       <div v-if="guided" class="flex flex-wrap items-center justify-between gap-2"><h2 class="text-lg font-semibold">Seu modelo</h2><button class="action" @click="bank=!bank">Adicionar medida</button></div>
+      <StudioMeasureGroupControls v-model="groupMoveActive" :count="markedMeasures.length" :disabled="moveDisabled" @clear="markedMeasures = []" />
       <div class="flex flex-wrap gap-2"><input v-model="sectionName" class="field" aria-label="Nome da nova seção"><button v-for="col in [1,2]" :key="col" class="action" :disabled="busy || !!pending || draft.archived" @click="send('createSection', {name: sectionName, column: col})">Criar seção na coluna {{ col }}</button></div>
       <div v-if="guided" class="flex gap-2 lg:hidden"><button v-for="col in [1,2]" :key="col" class="action" :aria-pressed="mobileColumn===col" @click="mobileColumn=col">Coluna {{ col }}</button></div>
       <div v-if="lastChange" class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ds-divider px-3 py-2">
@@ -422,8 +454,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
               <button class="action" :disabled="busy || !!pending" @click.stop="confirm('Esvaziar seção?', 'As medidas serão removidas apenas do rascunho.').then(r => r.isConfirmed && send('clearSection', {sectionId: section.id}))">Esvaziar</button>
               <button class="action" :disabled="busy || !!pending" @click.stop="confirm('Excluir seção?', 'Os campos desta seção sairão do rascunho.').then(r => r.isConfirmed && send('deleteSection', {sectionId: section.id}))">Excluir</button></StudioActionMenu>
             </header>
-            <div v-for="(item, index) in section.itens" :key="item.id" :data-studio-id="item.id" :data-gesture-select="section.id" :data-gesture-select-item="item.id" :data-gesture-item="item.id" :data-gesture-section="section.id" :data-gesture-next="section.itens[index + 1]?.id" tabindex="-1" :draggable="!busy && !pending && !draft.archived" @dragend="endDrag" class="mb-2 flex flex-wrap items-center gap-2 rounded bg-ds-surface px-3 py-2 text-sm" :class="{'ring-1 ring-blue-500': highlight.includes(item.id) || selectedItem === item.id, 'studio-drop-before': dropTarget === section.id + ':' + index, 'border border-amber-500': !item.codVariavel}" @dragstart.stop="drag = {itemId: item.id}" @dragover.stop.prevent="markDrop(section.id, index)" @dragleave.self="dropTarget = null" @drop.stop.prevent="drop(section, index)" @click.stop="selectedSection = section.id; selectedItem = item.id">
+            <div v-for="(item, index) in section.itens" :key="item.id" :data-studio-id="item.id" :data-gesture-select="section.id" :data-gesture-select-item="item.id" :data-gesture-item="item.id" :data-gesture-section="section.id" :data-gesture-next="section.itens[index + 1]?.id" tabindex="-1" :draggable="!moveDisabled" @dragend="endDrag" class="mb-2 flex flex-wrap items-center gap-2 rounded bg-ds-surface px-3 py-2 text-sm" :class="{'ring-1 ring-blue-500': highlight.includes(item.id) || selectedItem === item.id || markedMeasures.includes(item.id), 'studio-drop-before': dropTarget === section.id + ':' + index, 'border border-amber-500': !item.codVariavel}" @dragstart.stop="startMeasureDrag($event, item.id)" @dragover.stop.prevent="markDrop(section, index)" @dragleave.self="dropTarget = null" @drop.stop.prevent="drop(section, index)" @click.stop="selectedSection = section.id; selectedItem = item.id">
+              <input v-if="groupMoveActive" v-model="markedMeasures" type="checkbox" :value="item.id" :disabled="moveDisabled" :aria-label="`Marcar ${label(item)} para mover em grupo`" @click.stop>
               <i class="bi bi-grip-vertical text-ds-muted" aria-hidden="true" /><span class="flex-1">{{ label(item) }}</span><small class="ml-2"><span v-if="!guided">{{ item.imported?.properties.nome ?? byId.get(item.codVariavel || 0)?.sigla }} </span>{{ item.imported?.properties.medida ?? byId.get(item.codVariavel || 0)?.unidade }}</small>
+              <span v-if="guided && selectedItem === item.id" class="inline-flex items-center gap-1 rounded-full border border-current px-2 py-0.5 text-xs font-semibold text-ds-primary-accent"><i class="bi bi-check-lg" aria-hidden="true" />Selecionada</span>
               <div v-if="guided && normalities" class="flex basis-full flex-wrap items-center gap-2">
                 <StudioDsButton variant="secondary" draggable="true" @dragstart.stop.prevent :disabled="busy || !!pending || draft.archived" @click.stop="openNormality(item,section.nome)">Editar normalidade</StudioDsButton>
                 <span class="text-xs text-ds-text-secondary">{{ normalityOrigin(item,byId.get(item.codVariavel || 0)) }}</span>
@@ -433,7 +467,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
               <StudioActionMenu :label="`Ações de ${label(item)}`" :disabled="busy || !!pending || draft.archived"><button class="action" @click.stop="editingItem = JSON.parse(JSON.stringify(item))">Detalhes, ajustes e movimento</button>
               <button class="action" :disabled="busy || !!pending" :aria-label="`Remover ${label(item)}`" @click.stop="removeItem(item)">Remover</button></StudioActionMenu>
             </div>
-            <div :data-gesture-section="section.id" class="rounded border border-dashed border-ds-divider p-3 text-sm" :class="{ 'studio-drop-end': dropTarget === section.id + ':' + section.itens.length }" @dragover.stop.prevent="markDrop(section.id, section.itens.length)" @dragleave.self="dropTarget = null" @drop.stop.prevent="drop(section, section.itens.length)">Solte medidas aqui ou selecione esta seção e use o banco de medidas.</div>
+            <div :data-gesture-section="section.id" class="rounded border border-dashed border-ds-divider p-3 text-sm" :class="{ 'studio-drop-end': dropTarget === section.id + ':' + section.itens.length }" @dragover.stop.prevent="markDrop(section, section.itens.length)" @dragleave.self="dropTarget = null" @drop.stop.prevent="drop(section, section.itens.length)">Solte medidas aqui ou selecione esta seção e use o banco de medidas.</div>
           </section>
         </div>
       </div>

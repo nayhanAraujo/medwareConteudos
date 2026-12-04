@@ -70,13 +70,14 @@ test('resolves downward reorder, cross-column and empty section using the same a
 
 const component = await readFile(new URL('../components/studio/GestureControls.vue', import.meta.url), 'utf8')
 const script = stripTypeScriptTypes(component.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm, ''))
-function fixture(precision = false) {
+function fixture(precision = false, initiallyGrabbing = true) {
   const elements = [
     { gestureSection: 'left', gestureItem: 'weight', gestureNext: 'height' },
     { gestureSection: 'left', gestureItem: 'height' },
     { gestureSection: 'right' }
   ].map(dataset => ({
-    dataset, closest() { return this },
+    dataset: { ...dataset, gestureSelect: dataset.gestureSection, gestureSelectItem: dataset.gestureItem },
+    closest(selector) { return selector === '[data-gesture-select]' && !dataset.gestureItem ? null : this },
     getBoundingClientRect: () => ({ top: 200, bottom: 300, height: 100, left: 300, width: 400 })
   }))
   let hit = elements[0]
@@ -95,7 +96,7 @@ function fixture(precision = false) {
     'createPinch', 'pinchRatio', 'resolveMeasureMove', 'trackingGapMs', 'window', 'document', 'getComputedStyle',
     'createGestureNavigation', 'minimumNavigationPalm', 'navigationPose',
     'inject', 'computed', 'dropAfterMidpoint', 'filterGestureCursor', 'framingHint', 'handBounds', 'projectHandBounds',
-    script + '\nreturn { updateHand, escape, grabbed, line }'
+    script + '\nreturn { updateHand, escape, grabbed, line, outline, progress }'
   )
   const view = setup(
     () => props, () => (type, move) => events.push([type, move]), () => ({ app: { baseURL: '/' } }),
@@ -113,13 +114,15 @@ function fixture(precision = false) {
     hand[4] = { x: 0.5 - ratio * 0.2, y: 0.36, z: 0 }
     view.updateHand(hand, time, 1)
   }
-  sample(0.6, 0)
-  sample(0.6, 100)
-  sample(0.15, 120)
-  sample(0.15, 220)
-  assert.equal(view.grabbed.value, 'weight')
+  if (initiallyGrabbing) {
+    sample(0.6, 0)
+    sample(0.6, 100)
+    sample(0.15, 120)
+    sample(0.15, 220)
+    assert.equal(view.grabbed.value, 'weight')
+  }
   return {
-    props, view, events,
+    props, view, events, sample,
     release: () => { sample(0.6, 250); sample(0.6, 350); sample(0.6, 450) },
     pointAt: index => { hit = elements[index] },
     openModal: () => { modal = true }
@@ -145,6 +148,7 @@ test('release cannot move the measure after cancellation or over an invalid targ
   for (const cancel of [
     gesture => { gesture.props.revision++ },
     gesture => { gesture.props.suspended = 'Voz ativa' },
+    gesture => { gesture.props.pinchSuspended = true },
     gesture => gesture.openModal(),
     gesture => gesture.view.escape({ key: 'Escape' }),
     gesture => gesture.view.updateHand(null, 240, 1),
@@ -159,25 +163,60 @@ test('release cannot move the measure after cancellation or over an invalid targ
   }
 })
 
-test('pointing requires a stable target for 600 ms and selects once per hold', () => {
+test('pointing requires the same row for 600 ms and tolerates motion within it', () => {
   const navigation = createGestureNavigation()
   const point = { x: 100, y: 100 }
   navigation.sample('measure', point, 0)
   navigation.sample('measure', point, 200)
   navigation.sample('section', point, 400)
   navigation.sample('section', point, 600)
-  navigation.sample('section', { x: 125, y: 100 }, 800)
+  assert.equal(navigation.sample('section', { x: 130, y: 100 }, 800).selected, false)
   const stable = { x: 126, y: 101 }
-  assert.equal(navigation.sample('section', stable, 1000).selected, false)
+  assert.equal(navigation.sample('section', stable, 1000).selected, true)
   assert.equal(navigation.sample('section', stable, 1200).selected, false)
-  assert.equal(navigation.sample('section', stable, 1400).selected, true)
-  assert.equal(navigation.sample('section', stable, 1500).selected, false)
-  assert.equal(navigation.sample('section', stable, 1800).progress, 0)
+  assert.equal(navigation.sample('section', stable, 1500).progress, 0)
+})
+
+test('an uncertain hand briefly pauses selection and cannot confirm it', () => {
+  const point = { x: 100, y: 120 }
+  const navigation = createGestureNavigation()
+  for (const at of [0, 200, 400, 550]) navigation.sample('height', point, at)
+  const uncertain = navigation.sample('height', point, 610, 'uncertain-point')
+  assert.ok(uncertain.progress > 0 && uncertain.progress < 1)
+  assert.equal(uncertain.selected, false)
+  assert.equal(navigation.sample('height', point, 640).selected, false)
+  assert.equal(navigation.sample('height', point, 690).selected, true)
+  assert.equal(navigation.sample('weight', point, 700, 'uncertain-point').progress, 0)
+  assert.equal(navigation.sample('weight', point, 710).selected, false)
+  assert.equal(navigation.sample('weight', point, 830, 'uncertain-point').selected, false)
+  assert.equal(navigation.sample('weight', point, 875).progress, 0)
+})
+
+test('a hover outline does not select a measure and confirmed pointing emits its exact target', () => {
+  const gesture = fixture(true, false)
+  gesture.sample(0.65, 0)
+  assert.ok(gesture.view.outline.value)
+  assert.equal(gesture.view.progress.value, 0)
+  assert.deepEqual(gesture.events, [])
+  const hand = Array.from({length:21}, () => ({ x:0.5, y:0.5, z:0 }))
+  hand[0].y = 0.65
+  hand[6].y = 0.47
+  hand[8].y = 0.40
+  hand[4].y = 0.46
+  gesture.pointAt(1)
+  for (const at of [100, 300, 500]) gesture.view.updateHand(hand, at, 1)
+  gesture.props.pinchSuspended = true
+  gesture.view.updateHand(hand, 699, 1)
+  assert.deepEqual(gesture.events, [])
+  gesture.view.updateHand(hand, 700, 1)
+  gesture.view.updateHand(hand, 800, 1)
+  gesture.view.updateHand(null, 900, 1)
+  assert.deepEqual(gesture.events, [['select', { sectionId: 'left', itemId: 'height' }]])
 })
 
 test('palm uses a neutral zone and must stabilize again after a reset', () => {
   const navigation = createGestureNavigation()
-  const sample = (y, at) => navigation.sample('palm', { x:100, y }, at, true)
+  const sample = (y, at) => navigation.sample('palm', { x:100, y }, at, 'palm')
   sample(100, 0)
   sample(100, 200)
   assert.equal(sample(101, 350).scrolling, true)
@@ -200,6 +239,10 @@ test('navigation distinguishes pointing and palm and yields to pinch or distance
   assert.equal(navigationPose(hand, 1, 0.8), 'palm')
   for (const tip of [12,16,20]) hand[tip].y = 0.48
   assert.equal(navigationPose(hand, 1, 0.8), 'point')
+  hand[12].y = 0.446
+  assert.equal(navigationPose(hand, 1, 0.4), 'point')
+  hand[16].y = 0.446
+  assert.equal(navigationPose(hand, 1, 0.4), 'uncertain-point')
   assert.equal(navigationPose(hand, 1, 0.34), null)
   hand[0].y = 0.55
   assert.equal(navigationPose(hand, 1, 0.8), null)

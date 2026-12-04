@@ -84,6 +84,40 @@ public class StudioTemporaryRemovalTests
         Assert.Equal(confirmed, session.CamposScriptJson);
         Assert.Equal(1, session.ImportedRevision);
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GroupMovePreservesOriginalOrderAndPersistsOnce(bool imported)
+    {
+        var (controller, session) = Fixture(imported: imported);
+        var original = session.CamposScriptJson;
+        var request = new StudioTemporaryCommandsController.ManualEdit(Guid.NewGuid().ToString(),
+            StudioDraftService.Hash(session.ImportedDocumentJson ?? original), "move", ["3", "2"], "4");
+        var failure = await Assert.ThrowsAsync<StudioException>(() => controller.Apply(session.Id, request with { ItemIds = ["3", "missing"] }, default));
+        Assert.Equal(409, failure.Status);
+        Assert.Equal(original, session.CamposScriptJson);
+        Assert.Equal(0, session.ImportedRevision);
+
+        await controller.Apply(session.Id, request, default);
+        var confirmed = session.CamposScriptJson;
+        using var saved = JsonDocument.Parse(confirmed);
+        var moved = saved.RootElement.GetProperty("camposScript").EnumerateArray()
+            .Where(field => field.GetProperty("tipo").GetString() == "numero").OrderBy(field => field.GetProperty("ordem").GetInt32()).ToArray();
+        Assert.Equal(new[] { 2, 3 }, moved.Select(field => field.GetProperty("id").GetInt32()));
+        Assert.All(moved, field => Assert.Equal("B", field.GetProperty("etiquetaPai").GetString()));
+        Assert.All(moved, field => Assert.Equal(2, field.GetProperty("coluna").GetInt32()));
+        Assert.Equal("<<VR_PESO>>*2", moved[1].GetProperty("funcao").GetString());
+        await controller.Apply(session.Id, request, default);
+        Assert.Equal(confirmed, session.CamposScriptJson);
+        Assert.Equal(1, session.ImportedRevision);
+        if (imported)
+        {
+            Assert.Single(session.ImportedUndo);
+            await controller.Apply(session.Id, new(Guid.NewGuid().ToString(), StudioDraftService.Hash(session.ImportedDocumentJson!), "undo", []), default);
+            Assert.Equal(new[] { "PESO", "SC" }, ImportedVoiceEditor.Document(session).Secoes[0].Itens.Select(item => StudioJsonImport.Text(item.Imported!.Properties, "nome")));
+        }
+    }
     [Fact]
     public async Task AnotherUserCannotRemoveFieldsOrInspectTheDocument()
     {

@@ -38,13 +38,22 @@ public static class ImportedVoiceEditor
                 undo.Add(original); redo.Clear();
             }
             StudioDependencyGuard.Ensure(Document(session), doc, catalog, "restore");
-            var output = StudioJsonImport.Export(doc, catalog);
-            session.ImportedDocumentJson = JsonSerializer.Serialize(doc, StudioDocumentEditor.Json);
-            session.CamposScriptJson = output; session.ImportedUndo = undo; session.ImportedRedo = redo;
-            // Bound session-only history; persistent drafts retain their complete history.
-            if (session.ImportedUndo.Count > 50) session.ImportedUndo.RemoveAt(0);
-            session.ImportedRevision++;
-            return new(output, plan.Summary ?? "Estrutura atualizada.", StudioJsonImport.Problems(doc).Select(p => p.Message).ToArray(), session.ImportedRevision, StudioDraftService.Hash(session.ImportedDocumentJson));
+            var output = Commit(session, doc, undo, redo, catalog);
+            return new(output, plan.Summary ?? "Estrutura atualizada.", StudioJsonImport.Problems(doc).Select(p => p.Message).ToArray(), session.ImportedRevision, StudioDraftService.Hash(session.ImportedDocumentJson!));
         }
+    }
+
+    // Call while holding the temporary session's edit lock, after validating the new document.
+    internal static string Commit(VoiceSession session, StudioDocument document, List<string> undo, List<string> redo, IReadOnlyList<VariavelOpcao> catalog)
+    {
+        var output = StudioJsonImport.Export(document, catalog);
+        var stored = JsonSerializer.Serialize(document, StudioDocumentEditor.Json);
+        if (undo.Count > 50) undo.RemoveAt(0);
+        session.ImportedDocumentJson = stored;
+        session.CamposScriptJson = output;
+        session.ImportedUndo = undo;
+        session.ImportedRedo = redo;
+        session.ImportedRevision++;
+        return output;
     }
 }

@@ -4,7 +4,7 @@ import type {VoiceSessionResponse} from '~/types/voice'
 import type {RemovalBlock} from '~/utils/studioDependencies'
 import {isNormalityInstruction,normalitySummary} from '~/utils/studioNormality'
 import type {StudioNormality,StudioSection,StudioVariable,StudioItem} from '~/types/studioDraft'
-import type { GestureSelection, MeasureMove } from '~/utils/studioGesture'
+import { canMoveMeasureGroup, type GestureSelection, type MeasureGroupMove, type MeasureMove } from '~/utils/studioGesture'
 const props=defineProps<{realtimeAvailable:boolean;busy:boolean;applying?:boolean;listening:boolean;speechSupported:boolean;speechError:string|null;transcript:string;download:()=>Promise<boolean>;measureNotice?:string;normalities?:boolean;gesturesEnabled?:boolean}>()
 const emit=defineEmits<{started:[response:VoiceSessionResponse];speak:[];stop:[];apply:[selection: typeof voiceSelection.value];upload:[file:File];blocked:[block:RemovalBlock];'update:transcript':[text:string]}>()
 const store=useVoiceSessionStore(),api=useApi(),voiceApi=useVoiceApi()
@@ -73,7 +73,7 @@ function notifyVoiceChange(before: typeof store.camposScript.camposScript) {
 const highlights = feedback.highlighted
 const lastChange = feedback.message
 function snapshot(fields: typeof store.camposScript.camposScript): VoiceChangeSection[] {
-  return fields.filter(field => field.tipo === 'etiqueta').map(section => ({
+  return fields.filter(field => field.tipo === 'etiqueta').sort((a, b) => Number(a.ordem ?? 0) - Number(b.ordem ?? 0)).map(section => ({
     id: String(section.id), name: section.descricao || section.nome || 'Seção', column: Number(section.coluna ?? 1),
     items: fields.filter(field => field.tipo === 'numero' && field.etiquetaPai === section.nome)
       .sort((a, b) => Number(a.ordem ?? 0) - Number(b.ordem ?? 0))
@@ -82,11 +82,16 @@ function snapshot(fields: typeof store.camposScript.camposScript): VoiceChangeSe
 }
 const cannotLeave = computed(() => creating.value || active.value || props.busy || props.listening || !!pendingManual.value || !!choice.value)
 const gestureSelection = ref<GestureSelection | null>(null)
-watch(() => store.sessionId, () => { gestureSelection.value = null })
+const groupMoveActive = ref(false)
+const markedMeasures = ref<string[]>([])
+watch(() => store.sessionId, () => { gestureSelection.value = null; groupMoveActive.value = false; markedMeasures.value = [] })
 watch(() => store.camposScriptJson, () => {
+  const sections = snapshot(store.camposScript.camposScript)
+  const ids = new Set(sections.flatMap(section => section.items.map(item => item.id)))
+  markedMeasures.value = markedMeasures.value.filter(id => ids.has(id))
   const selection = gestureSelection.value
   if (!selection) return
-  const section = snapshot(store.camposScript.camposScript).find(s => s.id === selection.sectionId)
+  const section = sections.find(s => s.id === selection.sectionId)
   if (!section || (selection.itemId && !section.items.some(item => item.id === selection.itemId))) gestureSelection.value = null
 })
 const gestureModel = ref<HTMLElement | null>(null)
@@ -99,6 +104,7 @@ const voiceMutating = ref(false)
 const gesturesSuspended = computed(() => {
   if (creating.value || props.busy || pendingManual.value || choice.value || props.applying) return 'Gestos pausados até concluir a ação em andamento.'
 })
+const moveDisabled = computed(() => !!gesturesSuspended.value || voiceMutating.value || props.listening || !!normalEdit.value || !!normalSpeech.value)
 const destinations = computed(() => store.camposScript.camposScript
   .filter(field => field.tipo === 'etiqueta' && field.id != null && [1, 2].includes(Number(field.coluna ?? 1)))
   .map(field => ({ id: String(field.id), title: field.descricao || field.nome || 'Seção' })))
@@ -144,17 +150,23 @@ async function remove(sourceId: string) {
   const result = await useStudioSwal().confirm('Remover medida?', 'A medida será removida deste modelo.')
   if (result.isConfirmed) await manual(sourceId)
 }
-async function moveMeasure(value: MeasureMove) {
-  if (gesturesSuspended.value || voiceMutating.value) return
+async function moveMeasure(value: MeasureMove | MeasureGroupMove) {
+  if (moveDisabled.value) return
+  const grouped = 'itemIds' in value
+  if (grouped) {
+    const sections = snapshot(store.camposScript.camposScript).sort((a, b) => (a.column ?? 1) - (b.column ?? 1))
+      .map(section => ({ id: section.id, items: section.items.map(item => item.id) }))
+    if (!canMoveMeasureGroup(sections, value)) return
+  }
   const resume = pane.value?.listening === true
   const wake = pane.value?.wakeState === 'waiting'
-  await manual(value.sourceId, 'move', value)
+  await manual(grouped ? value.itemIds : value.sourceId, 'move', value)
   if (resume && !error.value) {
     if (wake) await pane.value?.enableWake()
     else await pane.value?.start()
   }
 }
-async function manual(sourceId:string|null,operation='remove',target?:{sectionId:string;beforeItemId:string|null}){
+async function manual(source: string | string[] | null, operation = 'remove', target?: {sectionId: string; beforeItemId: string | null}) {
   if(creating.value||props.busy||props.listening||!store.sessionId)return
   creating.value=true;error.value=''
   try{
@@ -163,17 +175,24 @@ async function manual(sourceId:string|null,operation='remove',target?:{sectionId
       const latest=await voiceApi.getSession(store.sessionId)
       if(store.documentHash&&store.documentHash!==latest.documentHash){store.applySession(latest);throw new Error('O modelo foi atualizado. Confira o conteúdo antes de repetir a ação.')}
       store.applySession(latest)
-      const node=latest.dependencies?.find(n=>n.sourceId===sourceId||n.itemId===sourceId)
-      if((operation==='remove'||operation==='move')&&!node)throw new Error('Não foi possível identificar esta medida. Atualize o trabalho e tente novamente.')
-      pendingManual.value={commandId:crypto.randomUUID(),expectedHash:latest.documentHash!,operation,itemIds:node?[node.itemId]:[],...(target?{sectionId:target.sectionId,beforeItemId:target.beforeItemId}:{})}
+      const sources = source === null ? [] : Array.isArray(source) ? source : [source]
+      const itemIds = sources.map(id => latest.dependencies?.find(n => n.sourceId === id || n.itemId === id)?.itemId)
+      if ((operation === 'remove' || operation === 'move') && (!itemIds.length || itemIds.some(id => !id)))
+        throw new Error('Não foi possível identificar todas as medidas. Confira o modelo e tente novamente.')
+      pendingManual.value={commandId:crypto.randomUUID(),expectedHash:latest.documentHash!,operation,itemIds:itemIds.filter((id): id is string => !!id),...(target?{sectionId:target.sectionId,beforeItemId:target.beforeItemId}:{})}
     }
     const request = pendingManual.value
     const response=await api.post<VoiceSessionResponse>(`/api/voice/sessions/${store.sessionId}/manual`,request)
     store.applySession(response)
-    const moved = pendingManual.value?.operation === 'move'
+    const moved = request.operation === 'move'
     pendingManual.value = null
     if (moved) {
-      manualMessage.value = 'Medida movida.'
+      const count = request.itemIds.length
+      manualMessage.value = count > 1 ? `${count} medidas movidas.` : 'Medida movida.'
+      if (count > 1) {
+        feedback.show(markedMeasures.value, manualMessage.value)
+        markedMeasures.value = []
+      }
       const section = store.camposScript.camposScript.find(field => String(field.id) === request?.sectionId)
       if (section) column.value = Number(section.coluna ?? 1)
     }
@@ -203,6 +222,7 @@ defineExpose({locate, receiveChoice})
         :disabled="cannotLeave || !store.camposScript.camposScript.length" @open="sourceOpen = true" />
       <section ref="gestureModel" class="voice-workspace-model space-y-4 rounded-xl border border-ds-divider bg-ds-surface-elevated p-3" aria-label="Seu modelo">
         <h2 class="text-lg font-semibold">Seu modelo</h2>
+        <StudioMeasureGroupControls v-model="groupMoveActive" :count="markedMeasures.length" :disabled="moveDisabled" @clear="markedMeasures = []" />
         <div v-if="lastChange" class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-ds-divider p-3">
           <p role="status" class="text-sm">{{ lastChange }}</p>
           <button v-if="store.isImported" type="button" class="rounded border border-ds-divider px-3 py-2 text-sm"
@@ -211,9 +231,10 @@ defineExpose({locate, receiveChoice})
         <div class="flex gap-2 lg:hidden"><button v-for="col in [1,2]" :key="col" class="rounded border border-ds-divider p-2" :aria-pressed="column === col" @click="column = col">{{ col === 1 ? 'Coluna esquerda' : 'Coluna direita' }}</button></div>
         <div class="grid items-start gap-4 lg:grid-cols-2">
           <StudioVoiceModelPreview v-for="col in [1,2]" :key="col" friendly removable :normalities="normalities" @normality="openNormality" :title="col === 1 ? 'Coluna esquerda' : 'Coluna direita'"
+            v-model:marked="markedMeasures" :group-move-active="groupMoveActive" :move-disabled="moveDisabled" :drag-revision="store.revision"
             :class="{ 'voice-hidden-column': column !== col }" :highlighted="highlights" :selection="gestureSelection" movable :drag-context="store.sessionId" :destinations="destinations"
             :campos="store.camposScript.camposScript.filter(f => Number(f.coluna ?? 1) === col)"
-            :disabled="cannotLeave" @remove="remove" @move="moveMeasure" />
+            :disabled="cannotLeave" @remove="remove" @move="moveMeasure" @move-group="moveMeasure" />
         </div>
       </section>
       <aside class="voice-workspace-assistant space-y-4 rounded-xl border border-ds-divider bg-ds-surface-elevated p-3" aria-label="Assistente de voz">
