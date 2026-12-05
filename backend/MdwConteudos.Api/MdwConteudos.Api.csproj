@@ -17,11 +17,9 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ConversorHtml.Application\ConversorHtml.Application.csproj" />
-    <ProjectReference Include="..\MdwConteudos.Exportacao\MdwConteudos.Exportacao.csproj" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Assets/Pacotes/*.png" />
-    <EmbeddedResource Include="../../docs/sql/scripts/add-exportacao-conector.sql" LogicalName="exportacao-conector.sql" />
     <EmbeddedResource Include="Assets/Fonts/DejaVuSans.ttf" />
     <EmbeddedResource Include="Assets/Fonts/LICENSE-DejaVu.txt" />
     <EmbeddedResource Include="../sql/script-avaliacoes.sql" LogicalName="script-avaliacoes.sql" />

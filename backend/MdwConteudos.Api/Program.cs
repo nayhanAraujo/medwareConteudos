@@ -17,7 +17,6 @@ using MdwConteudos.Api.Modules.Orcamentos;
 using MdwConteudos.Api.Modules.Cadastros;
 using MdwConteudos.Api.Modules.Dashboard;
 using MdwConteudos.Api.Modules.Documentation;
-using MdwConteudos.Api.Modules.ExportarBanco;
 using MdwConteudos.Api.Modules.FirebirdAdmin;
 using MdwConteudos.Api.Modules.FormulasModelos;
 using MdwConteudos.Api.Modules.PaineisCadastros;
@@ -154,7 +153,6 @@ builder.Services.AddPermissionsModule();
 builder.Services.AddCadastrosModules();
 builder.Services.AddDashboardModule();
 builder.Services.AddFirebirdAdminModule();
-builder.Services.AddExportarBancoModule();
 builder.Services.AddFormulasModelosModules();
 builder.Services.AddPaineisCadastros();
 builder.Services.AddPaineisComplementos();
@@ -348,12 +346,6 @@ using (var scope = app.Services.CreateScope())
     using var auditScope = app.Services.CreateScope();
     await AuditSchema.ValidateAsync(auditScope.ServiceProvider.GetRequiredService<IFirebirdConnectionFactory>());
     await OrcamentoSchema.ValidateAsync(auditScope.ServiceProvider.GetRequiredService<IFirebirdConnectionFactory>());
-}
-if (app.Services.GetRequiredService<ExportacaoArquivos>().Habilitado)
-{
-    using var exportacaoScope = app.Services.CreateScope();
-    await ExportacaoSchema.ValidateAsync(exportacaoScope.ServiceProvider.GetRequiredService<IFirebirdConnectionFactory>(), CancellationToken.None);
-    app.Services.GetRequiredService<ExportacaoArquivos>().ValidarDiretorio();
 }
 await HomologacaoTestUser.EnsureAsync(app);
 app.UseForwardedHeaders();

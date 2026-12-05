@@ -143,3 +143,10 @@ backend/MdwConteudos.Api/tests/*.zip
 backend/MdwConteudos.Api/tests/*.pbix
 *.tmp
 *.temp
+
+# O exportador Firebird é distribuído como projeto desktop independente.
+/backend/MdwConteudos.ExportadorDesktop*/
+/tools/exportador-desktop/
+/docs/EXPORTADOR_DESKTOP.md
+MdwConteudos.ExportadorDesktop-*.zip
+MdwConteudos.ExportadorDesktop-*.msi

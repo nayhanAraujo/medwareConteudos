@@ -42,7 +42,6 @@ public static class PermissionActions
     public const string Voz = "voz";
     public const string Acompanhar = "acompanhar";
     public const string Moderar = "moderar";
-    public const string ExportarBanco = "exportar_banco";
 }
 
 public sealed record PermissionCatalogItem(string Chave, string Dominio, string Acao, string Descricao, int Status);
@@ -78,6 +77,10 @@ public interface IPermissionService
 public sealed class PermissionService(IFirebirdConnectionFactory db) : IPermissionService
 {
     private static readonly PermissionCatalogItem[] Seed = BuildSeed();
+    private const string PermissaoExportacaoDescontinuada = "configuracoes.exportar_banco";
+
+    private static bool PermissaoDisponivel(string chave) =>
+        !string.Equals(chave, PermissaoExportacaoDescontinuada, StringComparison.OrdinalIgnoreCase);
 
     public async Task EnsureSchemaAsync(CancellationToken ct = default)
     {
@@ -170,7 +173,7 @@ public sealed class PermissionService(IFirebirdConnectionFactory db) : IPermissi
             WHERE STATUS = -1
             ORDER BY DOMINIO, ACAO
             """);
-        return rows.ToList();
+        return rows.Where(item => PermissaoDisponivel(item.Chave)).ToList();
     }
 
     public async Task<IReadOnlyList<string>> ListProfilesAsync(CancellationToken ct = default)
@@ -196,7 +199,7 @@ public sealed class PermissionService(IFirebirdConnectionFactory db) : IPermissi
             WHERE LOWER(pp.PERFIL) = @perfil
             ORDER BY pp.CHAVE
             """, new { perfil = normalized });
-        return new ProfilePermissionState(normalized, rows.ToHashSet(StringComparer.OrdinalIgnoreCase));
+        return new ProfilePermissionState(normalized, rows.Where(PermissaoDisponivel).ToHashSet(StringComparer.OrdinalIgnoreCase));
     }
 
     public async Task SetProfileAsync(string perfil, IReadOnlyList<string> permissoes, CancellationToken ct = default)
@@ -210,7 +213,7 @@ public sealed class PermissionService(IFirebirdConnectionFactory db) : IPermissi
         {
             var valid = await ValidKeysAsync(conn, permissoes, tx);
             var before = (await conn.QueryAsync<string>("SELECT CHAVE FROM PERFIL_PERMISSAO WHERE LOWER(PERFIL)=@perfil WITH LOCK", new { perfil = normalized }, tx)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            foreach (var chave in before.Except(valid, StringComparer.OrdinalIgnoreCase))
+            foreach (var chave in before.Where(PermissaoDisponivel).Except(valid, StringComparer.OrdinalIgnoreCase))
                 await conn.ExecuteAsync("DELETE FROM PERFIL_PERMISSAO WHERE LOWER(PERFIL)=@perfil AND CHAVE=@chave", new { perfil = normalized, chave }, tx);
             foreach (var chave in valid.Except(before, StringComparer.OrdinalIgnoreCase))
             {
@@ -244,7 +247,8 @@ public sealed class PermissionService(IFirebirdConnectionFactory db) : IPermissi
             ORDER BY up.CHAVE
             """, new { codUsuario })).ToList();
         var effective = await GetEffectivePermissionsAsync(codUsuario, perfil, ct);
-        return new UserPermissionState(codUsuario, NormalizeProfile(perfil), overrides, effective);
+        return new UserPermissionState(codUsuario, NormalizeProfile(perfil),
+            overrides.Where(item => PermissaoDisponivel(item.Chave)).ToList(), effective);
     }
 
     public async Task SetUserAsync(int codUsuario, IReadOnlyList<UserPermissionOverride> excecoes, CancellationToken ct = default)
@@ -268,7 +272,7 @@ public sealed class PermissionService(IFirebirdConnectionFactory db) : IPermissi
             var valid = await ValidKeysAsync(conn, normalized.Select(x => x.Chave).ToList(), tx);
             await conn.ExecuteAsync("UPDATE USUARIO SET DTHRULTMODIFICACAO=DTHRULTMODIFICACAO WHERE CODUSUARIO=@codUsuario", new { codUsuario }, tx);
             var before = (await conn.QueryAsync<UserPermissionOverride>("SELECT CHAVE AS Chave,MODO AS Modo FROM USUARIO_PERMISSAO WHERE CODUSUARIO=@codUsuario", new { codUsuario }, tx)).ToDictionary(x => x.Chave, x => x.Modo, StringComparer.OrdinalIgnoreCase);
-            foreach (var chave in before.Keys.Except(normalized.Where(x => valid.Contains(x.Chave, StringComparer.OrdinalIgnoreCase)).Select(x => x.Chave), StringComparer.OrdinalIgnoreCase))
+            foreach (var chave in before.Keys.Where(PermissaoDisponivel).Except(normalized.Where(x => valid.Contains(x.Chave, StringComparer.OrdinalIgnoreCase)).Select(x => x.Chave), StringComparer.OrdinalIgnoreCase))
                 await conn.ExecuteAsync("DELETE FROM USUARIO_PERMISSAO WHERE CODUSUARIO=@codUsuario AND CHAVE=@chave", new { codUsuario, chave }, tx);
             foreach (var item in normalized.Where(x => valid.Contains(x.Chave, StringComparer.OrdinalIgnoreCase)))
             {
@@ -323,6 +327,7 @@ public sealed class PermissionService(IFirebirdConnectionFactory db) : IPermissi
             else if (mode == "PERMITIR") profileKeys.Add(item.Chave);
         }
 
+        profileKeys.Remove(PermissaoExportacaoDescontinuada);
         return profileKeys;
     }
 
@@ -342,7 +347,7 @@ public sealed class PermissionService(IFirebirdConnectionFactory db) : IPermissi
         IReadOnlyList<string> keys,
         System.Data.IDbTransaction tx)
     {
-        var normalized = keys.Select(x => x.Trim().ToLowerInvariant()).Where(x => x.Length > 0).Distinct().ToList();
+        var normalized = keys.Select(x => x.Trim().ToLowerInvariant()).Where(x => x.Length > 0 && PermissaoDisponivel(x)).Distinct().ToList();
         if (normalized.Count == 0) return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var valid = await conn.QueryAsync<string>(
             "SELECT CHAVE FROM PERMISSAO WHERE STATUS = -1 AND CHAVE IN @keys",
@@ -377,7 +382,7 @@ public sealed class PermissionService(IFirebirdConnectionFactory db) : IPermissi
             [PermissionDomains.Paineis] = [PermissionActions.Visualizar, PermissionActions.Criar, PermissionActions.Editar, PermissionActions.Excluir, PermissionActions.Exportar, PermissionActions.Ativar],
             [PermissionDomains.Assistente] = [PermissionActions.Visualizar, PermissionActions.Criar, PermissionActions.Editar, PermissionActions.Excluir, PermissionActions.Importar, PermissionActions.Exportar, PermissionActions.Aprovar, PermissionActions.Vincular, PermissionActions.Ativar],
             [PermissionDomains.Usuarios] = [PermissionActions.Visualizar, PermissionActions.Criar, PermissionActions.Editar, PermissionActions.Excluir, PermissionActions.Ativar],
-            [PermissionDomains.Configuracoes] = [PermissionActions.Visualizar, PermissionActions.Criar, PermissionActions.Editar, PermissionActions.Excluir, PermissionActions.ExportarBanco],
+            [PermissionDomains.Configuracoes] = [PermissionActions.Visualizar, PermissionActions.Criar, PermissionActions.Editar, PermissionActions.Excluir],
             [PermissionDomains.Variaveis] = [PermissionActions.Visualizar, PermissionActions.Criar, PermissionActions.Editar, PermissionActions.Excluir, PermissionActions.Importar, PermissionActions.Exportar, PermissionActions.Vincular, PermissionActions.Ativar],
             [PermissionDomains.Formulas] = [PermissionActions.Visualizar, PermissionActions.Criar, PermissionActions.Editar, PermissionActions.Excluir, PermissionActions.Vincular],
             [PermissionDomains.Referencias] = [PermissionActions.Visualizar, PermissionActions.Criar, PermissionActions.Editar, PermissionActions.Excluir, PermissionActions.Importar, PermissionActions.Exportar, PermissionActions.Vincular],
@@ -391,9 +396,7 @@ public sealed class PermissionService(IFirebirdConnectionFactory db) : IPermissi
     }
 
     private static string Description(string domain, string action)
-        => action == PermissionActions.ExportarBanco
-            ? "Exportar banco de dados"
-            : $"{Label(action)} {Label(domain)}";
+        => $"{Label(action)} {Label(domain)}";
 
     private static string Label(string value)
         => value switch
@@ -423,7 +426,6 @@ public sealed class PermissionService(IFirebirdConnectionFactory db) : IPermissi
             "excluir" => "Excluir",
             "importar" => "Importar",
             "exportar" => "Exportar",
-            "exportar_banco" => "Exportar banco de dados",
             "aprovar" => "Aprovar",
             "vincular" => "Vincular",
             "ativar" => "Ativar/inativar",

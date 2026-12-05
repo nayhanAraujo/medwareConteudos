@@ -18,13 +18,13 @@ const catalog = Object.entries(names).flatMap(([domain]) => {
     : domain === 'studio'
       ? ['visualizar', 'converter', 'voz']
       : domain === 'configuracoes'
-        ? ['visualizar', 'criar', 'editar', 'excluir', 'exportar_banco']
+        ? ['visualizar', 'criar', 'editar', 'excluir']
         : ['visualizar', 'criar', 'editar', 'excluir', 'importar', 'exportar', 'ativar']
   return actions.map(acao => ({
     chave: `${domain}.${acao}`,
     dominio: domain,
     acao,
-    descricao: ({ visualizar: 'Consultar registros', criar: 'Cadastrar novos registros', editar: 'Modificar registros existentes', excluir: 'Excluir registros', exportar_banco: 'Exportar banco de dados' })[acao] || acao,
+    descricao: ({ visualizar: 'Consultar registros', criar: 'Cadastrar novos registros', editar: 'Modificar registros existentes', excluir: 'Excluir registros' })[acao] || acao,
     status: -1
   }))
 })

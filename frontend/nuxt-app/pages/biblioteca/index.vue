@@ -198,7 +198,6 @@ const moduleSections: { id: string; sectionTitle: string; cards: LibraryCard[] }
       { title: 'Clientes', desc: 'Gerencie clientes cadastrados no sistema.', icon: 'bi bi-building', color: '#198754', nuxtPath: '/configuracoes/clientes' },
       { title: 'Permissões', desc: 'Controle de acesso.', icon: 'bi bi-shield-lock', color: '#dc3545', nuxtPath: '/biblioteca/configuracoes/permissoes', domain: 'configuracoes' },
       { title: 'Central de Auditoria', desc: 'Consulte ações dos usuários e alterações nos registros.', icon: 'bi bi-clock-history', color: '#2563eb', nuxtPath: '/biblioteca/configuracoes/auditoria', adminOnly: true },
-      { title: 'Exportar banco de dados', desc: 'Exportação controlada do banco Firebird.', icon: 'bi bi-database-down', color: '#0f766e', nuxtPath: '/configuracoes/exportar-banco', domain: 'configuracoes', action: 'exportar_banco' },
       { title: 'Unidades', desc: 'Unidades de medida.', icon: 'bi bi-rulers', color: '#6c757d', nuxtPath: '/configuracoes', domain: 'configuracoes' },
       { title: 'Especialidades', desc: 'Cadastro de especialidades do banco de referências.', icon: 'bi bi-heart-pulse', color: '#e83e8c', nuxtPath: '/especialidades', domain: 'configuracoes' }
     ]
