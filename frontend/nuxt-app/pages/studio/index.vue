@@ -43,6 +43,11 @@ const onFileSelect = (file: File) => {
           </NuxtLink>
         </StudioDsCard>
 
+        <StudioDsCard v-if="auth.can('studio', 'converter')" title="Laudos Flex (VBScript)">
+          <p class="mb-4 text-sm text-ds-text-secondary">Abra um modelo textual no navegador, edite o formulário e as funções e baixe uma cópia.</p>
+          <NuxtLink to="/studio/laudos-flex" class="font-semibold text-ds-primary">Abrir editor Laudos Flex</NuxtLink>
+        </StudioDsCard>
+
         <StudioDsCard title="Como funciona">
           <ol class="list-inside list-decimal space-y-2 text-sm text-ds-text-secondary">
             <li>Faça upload de uma imagem do layout do laudo</li>

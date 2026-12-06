@@ -111,7 +111,7 @@ export function useStudioSwal() {
     })
   }
 
-  const confirm = (title: string, text?: string) => {
+  const confirm = (title: string, text?: string, labels: { confirm: string, cancel: string } = { confirm: 'Confirmar', cancel: 'Cancelar' }) => {
     const colors = themeColors(theme.value)
     return Swal.fire({
       ...compactDialogOptions,
@@ -119,8 +119,8 @@ export function useStudioSwal() {
       text,
       icon: 'question',
       showCancelButton: true,
-      confirmButtonText: 'Confirmar',
-      cancelButtonText: 'Cancelar',
+      confirmButtonText: labels.confirm,
+      cancelButtonText: labels.cancel,
       confirmButtonColor: colors.confirmButtonColor,
       background: colors.background,
       color: colors.color
