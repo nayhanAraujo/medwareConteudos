@@ -1,3 +1,5 @@
+import { TOKEN_KEY } from '~/stores/auth'
+
 export function useApi() {
   const config = useRuntimeConfig()
   const auth = useAuthStore()
@@ -19,7 +21,12 @@ export function useApi() {
     return Object.assign(new Error(errorMessage(data,status)), {status, code: data?.code, details: data?.details, traceId: data?.traceId})
   }
 
-  async function handleUnauthorized() {
+  async function handleUnauthorized(token: string) {
+    if (!token || auth.token !== token) return
+    if (import.meta.client) {
+      const persisted = localStorage.getItem(TOKEN_KEY)
+      if (persisted && persisted !== token) return
+    }
     auth.logout()
     if (!import.meta.client || isAuthRedirecting.value) return
     isAuthRedirecting.value = true
@@ -30,12 +37,13 @@ export function useApi() {
   }
 
   async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+    const token = auth.token
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       ...(options.headers as Record<string, string> || {})
     }
-    if (auth.token) {
-      headers.Authorization = `Bearer ${auth.token}`
+    if (token) {
+      headers.Authorization = `Bearer ${token}`
     }
     const res = await fetch(apiUrl(path), {
       ...options,
@@ -43,7 +51,7 @@ export function useApi() {
     })
     const data = await res.json().catch(() => ({}))
     if (res.status === 401 && !path.includes('/api/web/auth/login')) {
-      await handleUnauthorized()
+      await handleUnauthorized(token)
     }
     if (!res.ok) {
       throw failure(data, res.status)
@@ -52,23 +60,25 @@ export function useApi() {
   }
 
   async function requestForm<T>(path: string, form: FormData, method = 'POST'): Promise<T> {
+    const token = auth.token
     const headers: Record<string, string> = {}
-    if (auth.token) headers.Authorization = `Bearer ${auth.token}`
+    if (token) headers.Authorization = `Bearer ${token}`
     const res = await fetch(apiUrl(path), { method, headers, body: form })
     const data = await res.json().catch(() => ({}))
     if (res.status === 401 && !path.includes('/api/web/auth/login')) {
-      await handleUnauthorized()
+      await handleUnauthorized(token)
     }
     if (!res.ok) throw failure(data, res.status)
     return data as T
   }
 
   async function getStream(path: string, options: RequestInit = {}): Promise<Response> {
+    const token = auth.token
     const headers: Record<string, string> = {}
-    if (auth.token) headers.Authorization = `Bearer ${auth.token}`
+    if (token) headers.Authorization = `Bearer ${token}`
     const res = await fetch(apiUrl(path), { ...options, headers: { ...headers, ...options.headers } })
     if (res.status === 401 && !path.includes('/api/web/auth/login')) {
-      await handleUnauthorized()
+      await handleUnauthorized(token)
     }
     if (!res.ok) {
       const data = await res.json().catch(() => ({}))
@@ -78,11 +88,12 @@ export function useApi() {
   }
 
   async function postStream(path: string, body?: unknown, options: RequestInit = {}): Promise<Response> {
+    const token = auth.token
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       ...(options.headers as Record<string, string> || {})
     }
-    if (auth.token) headers.Authorization = `Bearer ${auth.token}`
+    if (token) headers.Authorization = `Bearer ${token}`
     const res = await fetch(apiUrl(path), {
       ...options,
       method: 'POST',
@@ -90,7 +101,7 @@ export function useApi() {
       body: body === undefined ? undefined : JSON.stringify(body)
     })
     if (res.status === 401 && !path.includes('/api/web/auth/login')) {
-      await handleUnauthorized()
+      await handleUnauthorized(token)
     }
     if (!res.ok) {
       const data = await res.json().catch(() => ({}))

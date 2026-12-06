@@ -27,8 +27,24 @@ public class AuthController : ControllerBase
         var result = await _auth.LoginAsync(req.Usuario, req.Senha, ct);
         if (!result.Success)
             return Unauthorized(new { success = false, message = result.Error ?? "Usuário ou senha inválidos." });
+        return await SessionResponseAsync(result, ct);
+    }
+
+    [HttpPost("renew")]
+    [Authorize]
+    public async Task<IActionResult> Renew(CancellationToken ct)
+    {
+        var result = await _auth.RenewAsync(User, ct);
+        if (!result.Success)
+            return Unauthorized(new { success = false, message = result.Error });
+        return await SessionResponseAsync(result, ct);
+    }
+
+    private async Task<IActionResult> SessionResponseAsync(LoginResponse result, CancellationToken ct)
+    {
         var u = (SessionUser)result.User!;
         var permissions = await _permissions.GetEffectivePermissionsAsync(u.CodUsuario, u.Role, ct);
+        Response.Headers.CacheControl = "no-store";
         return Ok(new
         {
             success = true,

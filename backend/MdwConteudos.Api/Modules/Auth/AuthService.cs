@@ -14,6 +14,7 @@ namespace MdwConteudos.Api.Modules.Auth;
 public interface IAuthService
 {
     Task<LoginResponse> LoginAsync(string identificacao, string senha, CancellationToken ct = default);
+    Task<LoginResponse> RenewAsync(ClaimsPrincipal principal, CancellationToken ct = default);
     string CreateWebToken(SessionUser user);
     SessionUser? ParseWebToken(string token);
 }
@@ -24,6 +25,7 @@ file class UsuarioRow
     public string NOME { get; set; } = "";
     public string PERFIL { get; set; } = "";
     public string SENHA { get; set; } = "";
+    public string IDENTIFICACAO { get; set; } = "";
 }
 
 public class AuthService : IAuthService
@@ -60,7 +62,7 @@ public class AuthService : IAuthService
             }
             var devUser = new SessionUser(codUsuario.Value, _auth.DevName, _auth.DevRole);
             await RecordLoginAsync(true, devUser.CodUsuario, ct);
-            return new LoginResponse(true, CreateWebToken(devUser), devUser, null);
+            return new LoginResponse(true, CreateWebToken(devUser, null, true), devUser, null);
         }
 
         var hash = PasswordHasher.Sha256Hex(senha);
@@ -98,21 +100,50 @@ public class AuthService : IAuthService
             && senha == _auth.DevPassword;
     }
 
-    public string CreateWebToken(SessionUser user)
+    public async Task<LoginResponse> RenewAsync(ClaimsPrincipal principal, CancellationToken ct = default)
+    {
+        var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if (!int.TryParse(principal.FindFirstValue(ClaimTypes.NameIdentifier), out var codUsuario) || codUsuario <= 0
+            || !long.TryParse(principal.FindFirstValue(JwtRegisteredClaimNames.Exp), out var expires) || expires <= now)
+            return new LoginResponse(false, null, null, "Sessão expirada.");
+
+        await using var conn = await _db.OpenConnectionAsync(ct);
+        var row = await conn.QuerySingleOrDefaultAsync<UsuarioRow>(new CommandDefinition(
+            @"SELECT CODUSUARIO, NOME, PERFIL, IDENTIFICACAO FROM USUARIO
+              WHERE CODUSUARIO = @codUsuario AND STATUS = -1",
+            new { codUsuario }, cancellationToken: ct));
+        if (row is null) return new LoginResponse(false, null, null, "Sessão expirada.");
+
+        var dev = principal.HasClaim("login_dev", "1") && _development && _auth.DevUserEnabled
+            && !string.IsNullOrWhiteSpace(_auth.DevUsername)
+            && string.Equals(row.IDENTIFICACAO.Trim(), _auth.DevUsername.Trim(), StringComparison.OrdinalIgnoreCase);
+        var user = dev ? new SessionUser(codUsuario, _auth.DevName, _auth.DevRole)
+            : new SessionUser(codUsuario, row.NOME, row.PERFIL);
+        return new LoginResponse(true, CreateWebToken(user, principal.FindFirstValue("mdw_session"), dev), user, null);
+    }
+
+    public string CreateWebToken(SessionUser user) => CreateWebToken(user, null, false);
+
+    private string CreateWebToken(SessionUser user, string? sessionId, bool dev)
     {
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_auth.JwtSecret));
         var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
-        var claims = new[]
+        var now = DateTimeOffset.UtcNow;
+        var claims = new List<Claim>
         {
             new Claim(ClaimTypes.NameIdentifier, user.CodUsuario.ToString()),
             new Claim(ClaimTypes.Name, user.Nome),
             new Claim(ClaimTypes.Role, user.Role),
+            new Claim("mdw_session", sessionId ?? Guid.NewGuid().ToString("N")),
+            new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString("N")),
+            new Claim(JwtRegisteredClaimNames.Iat, now.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture), ClaimValueTypes.Integer64)
         };
+        if (dev) claims.Add(new Claim("login_dev", "1"));
         var token = new JwtSecurityToken(
             _auth.Issuer,
             _auth.Audience,
             claims,
-            expires: DateTime.UtcNow.AddMinutes(_auth.ExpirationMinutes),
+            expires: now.UtcDateTime.AddMinutes(_auth.ExpirationMinutes),
             signingCredentials: creds);
         return new JwtSecurityTokenHandler().WriteToken(token);
     }

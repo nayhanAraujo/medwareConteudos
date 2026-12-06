@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { sessionActivityKey, sessionIdleMs, storedSessionActivity, webSessionToken } from '~/utils/sessionActivity'
 
 export interface AuthUser {
   codusuario: number
@@ -7,9 +8,9 @@ export interface AuthUser {
   permissions?: string[]
 }
 
-const TOKEN_KEY = 'mdw_token'
+export const TOKEN_KEY = 'mdw_token'
 const USER_KEY = 'mdw_user'
-const SESSION_MAX_AGE_SECONDS = 30 * 60
+const SESSION_MAX_AGE_SECONDS = sessionIdleMs / 1000
 
 function getTokenCookie() {
   return useCookie<string | null>(TOKEN_KEY, {
@@ -51,23 +52,46 @@ export const useAuthStore = defineStore('auth', {
     }
   },
   actions: {
-    loadFromStorage() {
+    loadFromStorage(onlyBrowserStorage = false) {
       const tokenCookie = getTokenCookie()
       const userCookie = getUserCookie()
-      this.token = tokenCookie.value || ''
-      this.user = userCookie.value || null
-
       if (import.meta.client) {
         const localToken = localStorage.getItem(TOKEN_KEY) || ''
         const localUser = readStoredUser(localStorage.getItem(USER_KEY))
-
-        if (!this.token && localToken) this.token = localToken
-        if (!this.user && localUser) this.user = localUser
-
-        this.persistSession()
+        this.token = localToken || (onlyBrowserStorage ? '' : tokenCookie.value || '')
+        this.user = localUser || (onlyBrowserStorage ? null : userCookie.value || null)
+      } else {
+        this.token = tokenCookie.value || ''
+        this.user = userCookie.value || null
       }
+      const session = webSessionToken(this.token)
+      const now = Date.now()
+      const at = import.meta.client && session
+        ? storedSessionActivity(localStorage.getItem(sessionActivityKey), session.key, now) : 0
+      if (this.token && (!session || session.expiresAt <= now || (at > 0 && at + sessionIdleMs <= now))) this.logout()
     },
     setSession(token: string, user: AuthUser) {
+      this.token = token
+      this.user = user
+      const session = webSessionToken(token)
+      if (import.meta.client && session) {
+        localStorage.setItem(sessionActivityKey, JSON.stringify({ session: session.key, at: Date.now() }))
+      }
+      this.persistSession()
+    },
+    renewSession(previous: string, token: string, user: AuthUser) {
+      if (this.token !== previous) return
+      const oldSession = webSessionToken(previous)
+      const nextSession = webSessionToken(token)
+      if (!oldSession || !nextSession) return
+      if (import.meta.client) {
+        const storedToken = localStorage.getItem(TOKEN_KEY)
+        if (storedToken && storedToken !== previous) return
+        if (oldSession.key !== nextSession.key) {
+          const at = storedSessionActivity(localStorage.getItem(sessionActivityKey), oldSession.key, Date.now())
+          localStorage.setItem(sessionActivityKey, JSON.stringify({ session: nextSession.key, at: at || oldSession.issuedAt }))
+        }
+      }
       this.token = token
       this.user = user
       this.persistSession()
@@ -80,8 +104,8 @@ export const useAuthStore = defineStore('auth', {
 
       if (import.meta.client) {
         if (this.token && this.user) {
-          localStorage.setItem(TOKEN_KEY, this.token)
           localStorage.setItem(USER_KEY, JSON.stringify(this.user))
+          localStorage.setItem(TOKEN_KEY, this.token)
         } else {
           localStorage.removeItem(TOKEN_KEY)
           localStorage.removeItem(USER_KEY)
@@ -89,6 +113,7 @@ export const useAuthStore = defineStore('auth', {
       }
     },
     logout() {
+      if (import.meta.client) localStorage.removeItem(sessionActivityKey)
       this.token = ''
       this.user = null
       this.persistSession()
