@@ -1,20 +1,36 @@
+import type { NuxtApp } from '#app'
 import { isPublicCuradoriaPath } from '~/utils/curadoriaPublicRoutes'
 import { isPublicChatfastPath } from '~/utils/chatfastPublicRoutes'
 import { TOKEN_KEY, type AuthUser } from '~/stores/auth'
 import { nextSessionCheck, sessionActivityKey, sessionIdleMs, sessionRenewIntervalMs, storedSessionActivity, webSessionToken } from '~/utils/sessionActivity'
 
 export default defineNuxtPlugin(nuxt => {
+  const { currentRoute } = useRouter()
+  let stopMonitoring: (() => void) | undefined
+  watch(() => currentRoute.value.path, path => {
+    if (isPublicCuradoriaPath(path) || isPublicChatfastPath(path)) {
+      stopMonitoring?.()
+      stopMonitoring = undefined
+    } else if (!stopMonitoring) {
+      stopMonitoring = nuxt.runWithContext(() => monitorSession(nuxt, () => currentRoute.value))
+    }
+  }, { immediate: true, flush: 'sync' })
+})
+
+function monitorSession(nuxt: NuxtApp, route: () => { path: string, fullPath: string }) {
   const auth = useAuthStore()
-  const route = useRoute()
   const config = useRuntimeConfig()
   const apiBase = String(config.public.apiBase || '').replace(/\/$/, '')
-  const isPublic = () => isPublicCuradoriaPath(route.path) || isPublicChatfastPath(route.path)
-    || ['/login', '/forgot-password', '/reset-password', '/apiconteudos/docs'].includes(route.path)
-    || /^\/scripts\/aprovar\/[^/]+$/.test(route.path)
-  if (!isPublicCuradoriaPath(route.path) && !isPublicChatfastPath(route.path)) auth.loadFromStorage()
+  const isPublic = () => ['/login', '/forgot-password', '/reset-password', '/apiconteudos/docs'].includes(route().path)
+    || /^\/scripts\/aprovar\/[^/]+$/.test(route().path)
+  auth.loadFromStorage()
 
+  const lifecycle = new AbortController()
+  const { signal } = lifecycle
   let timer: ReturnType<typeof setTimeout> | undefined
   let publishTimer: ReturnType<typeof setTimeout> | undefined
+  let renewTimeout: ReturnType<typeof setTimeout> | undefined
+  let renewal: AbortController | undefined
   let sessionKey = ''
   let localActivity = 0
   let renewedActivity = 0
@@ -27,7 +43,7 @@ export default defineNuxtPlugin(nuxt => {
   }
 
   function publish() {
-    if (!sessionKey || !localActivity || webSessionToken(auth.token)?.key !== sessionKey) return
+    if (signal.aborted || !sessionKey || !localActivity || webSessionToken(auth.token)?.key !== sessionKey) return
     const now = Date.now()
     if (localActivity > readActivity(sessionKey, now)) {
       localStorage.setItem(sessionActivityKey, JSON.stringify({ session: sessionKey, at: localActivity }))
@@ -42,13 +58,14 @@ export default defineNuxtPlugin(nuxt => {
   }
 
   function redirect() {
-    if (isPublic()) return
+    if (signal.aborted || isPublic()) return
     void nuxt.runWithContext(() => navigateTo({
-      path: '/login', query: { redirect: route.fullPath }, replace: true
+      path: '/login', query: { redirect: route().fullPath }, replace: true
     }))
   }
 
   function timing() {
+    if (signal.aborted) return
     const session = webSessionToken(auth.token)
     if (!session) return
     const now = Date.now()
@@ -92,27 +109,34 @@ export default defineNuxtPlugin(nuxt => {
 
   async function renew() {
     const token = auth.token
+    const hadStoredToken = localStorage.getItem(TOKEN_KEY) === token
     const sentActivity = localActivity
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 8000)
+    const controller = renewal = new AbortController()
+    renewTimeout = setTimeout(() => controller.abort(), 8000)
     pending = true
     schedule()
+
+    function sessionChanged() {
+      if (signal.aborted || auth.token !== token) return true
+      const stored = localStorage.getItem(TOKEN_KEY)
+      if (stored === token || (!stored && !hadStoredToken)) return false
+      nuxt.runWithContext(() => auth.loadFromStorage(true))
+      if (!auth.token) redirect()
+      return true
+    }
+
     try {
       const response = await fetch(`${apiBase}/api/web/auth/renew`, {
         method: 'POST', headers: { Authorization: `Bearer ${token}` }, signal: controller.signal
       })
-      if (auth.token !== token) return
-      const stored = localStorage.getItem(TOKEN_KEY)
-      if (stored && stored !== token) {
-        nuxt.runWithContext(() => auth.loadFromStorage(true))
-        return
-      }
+      if (sessionChanged()) return
       if (response.status === 401) {
         logoutAndRedirect()
         return
       }
       if (!response.ok) throw new Error('Falha ao renovar a sessão.')
       const result = await response.json() as { token: string, user: AuthUser }
+      if (sessionChanged()) return
       if (!result.token || !result.user) throw new Error('Resposta de renovação inválida.')
       const state = timing()
       if (!state || state.now >= state.deadline) return
@@ -120,9 +144,10 @@ export default defineNuxtPlugin(nuxt => {
       retryAfter = 0
       nuxt.runWithContext(() => auth.renewSession(token, result.token, result.user))
     } catch {
-      if (auth.token === token) retryAfter = Date.now() + 5_000
+      if (!signal.aborted && auth.token === token) retryAfter = Date.now() + 5_000
     } finally {
-      clearTimeout(timeout)
+      clearTimeout(renewTimeout)
+      renewal = undefined
       pending = false
       schedule()
     }
@@ -145,7 +170,7 @@ export default defineNuxtPlugin(nuxt => {
     if (firstUnsent) schedule()
   }
 
-  watch(() => auth.token, token => {
+  const stopWatchingToken = watch(() => auth.token, token => {
     const next = webSessionToken(token)
     if ((next?.key ?? '') !== sessionKey) {
       clearTimeout(publishTimer)
@@ -162,11 +187,20 @@ export default defineNuxtPlugin(nuxt => {
     const wasAuthenticated = !!auth.token
     nuxt.runWithContext(() => auth.loadFromStorage(true))
     if (wasAuthenticated && !auth.token) redirect()
-  })
-  window.addEventListener('focus', check)
-  window.addEventListener('pagehide', publish)
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) check() })
+  }, { signal })
+  window.addEventListener('focus', check, { signal })
+  window.addEventListener('pagehide', publish, { signal })
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) check() }, { signal })
   for (const event of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'click']) {
-    window.addEventListener(event, onActivity, { passive: true, capture: true })
+    window.addEventListener(event, onActivity, { passive: true, capture: true, signal })
   }
-})
+  return () => {
+    if (publishTimer !== undefined) publish()
+    lifecycle.abort()
+    stopWatchingToken()
+    clearTimeout(timer)
+    clearTimeout(publishTimer)
+    clearTimeout(renewTimeout)
+    renewal?.abort()
+  }
+}
