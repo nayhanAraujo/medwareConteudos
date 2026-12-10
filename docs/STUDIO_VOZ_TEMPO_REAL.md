@@ -204,3 +204,14 @@ Após a compilação manual, executar repetidamente os testes de protocolo e dep
 a suíte completa com o paralelismo habitual do pipeline. A janela de inicialização
 foi identificada no código; o log do incidente não basta para atribuir sua causa
 com certeza a essa janela ou ao escalonamento do CI.
+
+### Seleção congelada e SpeechState em modelos importados
+
+O pipeline de 09/12/2026 falhou em
+`MoveSelectedMeasureUsesTheFrozenTargetAndInsertsAtTheRequestedPosition(imported: True)`
+aguardando `SpeechState` por três segundos. A falha ocorreu antes do comando de
+mover a medida. `SetContext` desserializava o documento importado dentro do mesmo
+lock usado por `speech_started`, podendo atrasar o emit de `SpeechState` sob carga.
+A validação da seleção agora ocorre fora desse lock, com rechecagem de revisão; o
+teste registra a espera por `SpeechState` antes do push e falha cedo se a sessão
+encerrou. O timeout de três segundos permanece.

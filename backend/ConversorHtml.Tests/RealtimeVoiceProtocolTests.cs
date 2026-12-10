@@ -46,8 +46,9 @@ public class RealtimeVoiceProtocolTests
         await using var fixture = new Fixture();
         await fixture.Start();
         await fixture.Session.SetContext(new(0, "1", "2"));
+        var speech = fixture.Expect("SpeechState");
         fixture.Wire.Push(new { type = "input_audio_buffer.speech_started" });
-        await fixture.Wait(() => fixture.Events.Any(e => e.Name == "SpeechState"));
+        await speech;
         await fixture.Session.SetContext(new(0, "1", null));
         fixture.Call("contextual-selection", "consultar_rascunho", "{}");
         await fixture.Wait(() => fixture.Events.Any(e => e.Name == "ToolCompleted"));
@@ -78,12 +79,18 @@ public class RealtimeVoiceProtocolTests
         Assert.False(properties.TryGetProperty("itemId", out _));
         Assert.False(properties.TryGetProperty("campoId", out _));
 
-        await fixture.Session.SetContext(new(0, "1", "2"));
+        var document = imported ? ImportedVoiceEditor.Document(fixture.Stored) : null;
+        var initialSection = imported ? document!.Secoes[0].Imported!.Properties["id"]!.ToString()! : "1";
+        var initialItem = imported ? document!.Secoes[0].Itens[0].Imported!.Properties["id"]!.ToString()! : "2";
+        await fixture.Session.SetContext(new(0, initialSection, initialItem));
+        var speech = fixture.Expect("SpeechState");
         fixture.Wire.Push(new { type = "input_audio_buffer.speech_started" });
-        await fixture.Wait(() => fixture.Events.Any(e => e.Name == "SpeechState"));
-        await fixture.Session.SetContext(new(0, "3", "4"));
+        await speech;
+        var movedSection = imported ? document!.Secoes[1].Imported!.Properties["id"]!.ToString()! : "3";
+        var movedItem = imported ? document!.Secoes[1].Itens[0].Imported!.Properties["id"]!.ToString()! : "4";
+        await fixture.Session.SetContext(new(0, movedSection, movedItem));
         var arguments = imported
-            ? JsonSerializer.Serialize(new { secaoId = ImportedVoiceEditor.Document(fixture.Stored).Secoes[1].Id, posicao = 1 })
+            ? JsonSerializer.Serialize(new { secaoId = document!.Secoes[1].Id, posicao = 1 })
             : """{"secaoId":3,"ordem":1,"grupoOperacao":"mover-peso","substituirOperacao":false}""";
         fixture.Call("move-selected", "mover_medida_selecionada", arguments);
 
@@ -105,8 +112,9 @@ public class RealtimeVoiceProtocolTests
         await using var fixture = new Fixture(SelectedMoveModel);
         await fixture.Start();
         await fixture.Session.SetContext(new(0, "1", stale ? "2" : null));
+        var speech = fixture.Expect("SpeechState");
         fixture.Wire.Push(new { type = "input_audio_buffer.speech_started" });
-        await fixture.Wait(() => fixture.Events.Any(e => e.Name == "SpeechState"));
+        await speech;
         if (stale)
         {
             fixture.Call("create-section", "criar_secao", """{"nome":"Aorta","coluna":2,"ordem":0,"grupoOperacao":"criar-aorta","substituirOperacao":false}""");
@@ -624,6 +632,7 @@ public class RealtimeVoiceProtocolTests
         public int WorkersAtReady;
         public Action? OnReady;
         private readonly ConcurrentDictionary<string, TaskCompletionSource<string>> _terminals = new();
+        private readonly ConcurrentDictionary<string, ConcurrentQueue<TaskCompletionSource>> _eventWaiters = new();
         private readonly TaskCompletionSource<string> _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly ServiceProvider _provider;
         public IServiceScopeFactory Scopes => _provider.GetRequiredService<IServiceScopeFactory>();
@@ -654,12 +663,26 @@ public class RealtimeVoiceProtocolTests
             }
             if (name is "ToolFailed" or "ToolCompleted") Terminal(json.GetProperty("callId").GetString()!).TrySetResult(name);
             if (name == "SessionClosed") _closed.TrySetResult(name);
+            if (_eventWaiters.TryGetValue(name, out var waiters))
+                while (waiters.TryDequeue(out var waiter)) waiter.TrySetResult();
             return Task.CompletedTask;
         }
         private TaskCompletionSource<string> Terminal(string call)
             => _terminals.GetOrAdd(call, _ => new(TaskCreationOptions.RunContinuationsAsynchronously));
 
         public Task<string> WaitForTool(string call) => Terminal(call).Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+        public async Task Expect(string name)
+        {
+            if (Events.Any(e => e.Name == name)) return;
+            var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _eventWaiters.GetOrAdd(name, _ => new()).Enqueue(ready);
+            if (Events.Any(e => e.Name == name)) { ready.TrySetResult(); return; }
+            var finished = await Task.WhenAny(ready.Task, _closed.Task).WaitAsync(TimeSpan.FromSeconds(3));
+            if (finished == _closed.Task && !ready.Task.IsCompleted)
+                throw new InvalidOperationException($"SessionClosed before {name}; events=[{string.Join(",", Events.Select(e => e.Name))}].");
+            await ready.Task;
+        }
 
         public async Task<CancellationToken> WaitForToolEntry(string call, Task<CancellationToken> entry)
         {
@@ -686,7 +709,12 @@ public class RealtimeVoiceProtocolTests
         public async Task Wait(Func<bool> predicate)
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            while (!predicate()) await Task.Delay(5, timeout.Token);
+            while (!predicate())
+            {
+                if (_closed.Task.IsCompleted)
+                    throw new InvalidOperationException($"SessionClosed before wait condition; events=[{string.Join(",", Events.Select(e => e.Name))}].");
+                await Task.Delay(5, timeout.Token);
+            }
         }
         public ValueTask DisposeProviderAsync() => _provider.DisposeAsync();
         public async ValueTask DisposeAsync()

@@ -276,9 +276,11 @@ public sealed class RealtimeVoiceSession
             }
             else if (type is "input_audio_buffer.speech_started" or "input_audio_buffer.speech_stopped")
             {
-                if (type.EndsWith("started"))
+                var speaking = type.EndsWith("started");
+                string turnId;
+                lock (_gate)
                 {
-                    lock (_gate)
+                    if (speaking)
                     {
                         _turn = new(Guid.NewGuid().ToString(), _selection);
                         if (e.TryGetProperty("item_id", out var inputId))
@@ -287,10 +289,10 @@ public sealed class RealtimeVoiceSession
                             _speechTurns[inputId.GetString()!] = _turn.Group;
                         }
                     }
+                    turnId = e.TryGetProperty("item_id", out var speechId)
+                        ? _speechTurns.GetValueOrDefault(speechId.GetString()!, _turn.Group) : _turn.Group;
                 }
-                var turnId = e.TryGetProperty("item_id", out var speechId)
-                    ? _speechTurns.GetValueOrDefault(speechId.GetString()!, _turn.Group) : _turn.Group;
-                await _emit("SpeechState", new { sessionId = Id, turnId, speaking = type.EndsWith("started") });
+                await _emit("SpeechState", new { sessionId = Id, turnId, speaking });
             }
             else if (type == "conversation.item.input_audio_transcription.completed")
             {
@@ -637,13 +639,20 @@ public sealed class RealtimeVoiceSession
             }
             else
             {
+                // Deserialize/validate outside _gate so speech_started can emit SpeechState
+                // without waiting on imported document JSON. Re-check revision under the lock.
+                EnsureUnchanged();
+                var imported = _stored.ImportedDocumentJson is not null;
+                var revision = _stored.ImportedRevision;
+                var expected = _expectedJson;
+                var document = imported ? ImportedVoiceEditor.Document(_stored) : StudioVoiceSelection.FromFields(expected);
+                var selected = StudioVoiceSelection.Validate(document, selection, revision, imported);
                 lock (_gate)
                 {
                     if (request != Interlocked.Read(ref _selectionRequest)) return;
                     EnsureUnchanged();
-                    var imported = _stored.ImportedDocumentJson is not null;
-                    var document = imported ? ImportedVoiceEditor.Document(_stored) : StudioVoiceSelection.FromFields(_expectedJson);
-                    _selection = StudioVoiceSelection.Validate(document, selection, _stored.ImportedRevision, imported);
+                    if (_stored.ImportedRevision != revision || (!ReferenceEquals(_expectedJson, expected) && _expectedJson != expected)) return;
+                    _selection = selected;
                 }
             }
         }
