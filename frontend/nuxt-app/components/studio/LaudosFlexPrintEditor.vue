@@ -1,15 +1,21 @@
 <script setup lang="ts">
-import { flexPreviewParagraphs, flexPreviewText } from '~/utils/laudosFlexPreview'
-import { isFlexRtf, updateFlexPrint, type PrintAction } from '~/utils/laudosFlexPrint'
-import { findFlexSignatureBlock, flexSignatureVariables } from '~/utils/laudosFlexSignature'
+import { flexPreviewText } from '~/utils/laudosFlexPreview'
+import { flexPrintInputRange, flexPrintMarkerAtDeleteEdge, isFlexRtf, searchFlexPrintVariableGroups, updateFlexPrint, type FlexPrintVariableGroup, type PrintAction } from '~/utils/laudosFlexPrint'
+import { flexSignatureSelection } from '~/utils/laudosFlexSignature'
+import { searchNativeFlexPrintVariables } from '~/utils/laudosFlexNativeVariables'
+import { isDesktopFlexVariable } from '~/utils/laudosFlexSplitDependencies'
 
-const props = defineProps<{ value: string, variables: string[], validate: (value: string) => void }>()
+const props = defineProps<{ value: string, variableGroups: FlexPrintVariableGroup[], validate: (value: string) => void }>()
 const emit = defineEmits<{ update: [string], pending: [boolean] }>()
+type PrintSelection = { start: number, end: number, direction: HTMLTextAreaElement['selectionDirection'] }
+type PrintSnapshot = { raw: string, selection: PrintSelection }
+const history = shallowRef<PrintSnapshot[]>([])
 const raw = ref(props.value)
 let draftBase = props.value
 const updatedOutsideEditor = ref(false)
 watch(() => props.value, next => {
   if (raw.value === draftBase || raw.value === next) {
+    if (next !== draftBase) history.value = []
     raw.value = next
     draftBase = next
     updatedOutsideEditor.value = false
@@ -18,18 +24,24 @@ watch(() => props.value, next => {
   updatedOutsideEditor.value = next !== draftBase
 })
 watch(() => raw.value !== props.value, pending => emit('pending', pending))
-const sourceDisplay = computed(() => raw.value.replace(/\r\n|\r/g, '\n'))
-const display = computed(() => flexPreviewText(raw.value).replace(/\r\n|\r/g, '\n'))
-const paragraphs = computed(() => flexPreviewParagraphs(raw.value))
-const paragraphText = (items: ReturnType<typeof flexPreviewParagraphs>) => items.map(p => p.runs.map(run => run.text).join(''))
-const signatureIndex = computed(() => findFlexSignatureBlock(paragraphText(paragraphs.value)))
-const appliedSignature = computed(() => raw.value === props.value ? signatureIndex.value >= 0
-  : findFlexSignatureBlock(paragraphText(flexPreviewParagraphs(props.value))) >= 0)
+const display = computed(() => flexPreviewText(raw.value, true).replace(/\r\n|\r/g, '\n'))
+const signature = computed(() => flexSignatureSelection(display.value))
 const preview = ref<HTMLTextAreaElement>()
-const formatted = ref<HTMLDetailsElement>()
-const origin = ref<HTMLDetailsElement>()
-const replacement = ref('')
+const origin = ref<HTMLDialogElement>()
+const originSource = ref<HTMLTextAreaElement>()
+const copyStatus = ref('')
 const variable = ref('')
+const modelQuery = ref('')
+const modelMatches = computed(() => searchFlexPrintVariableGroups(props.variableGroups, modelQuery.value))
+watch(modelMatches, groups => {
+  if (!groups.some(group => group.names.includes(variable.value))) variable.value = ''
+})
+const nativeVariable = ref('')
+const nativeQuery = ref('')
+const nativeMatches = computed(() => searchNativeFlexPrintVariables(nativeQuery.value))
+watch(nativeMatches, matches => {
+  if (!matches.some(name => name === nativeVariable.value)) nativeVariable.value = ''
+})
 const error = ref('')
 const notice = ref('')
 const buttons = [
@@ -37,60 +49,176 @@ const buttons = [
   ['ql', 'Esquerda'], ['qc', 'Centralizar'], ['qr', 'Direita'], ['qj', 'Justificar']
 ] as const
 const unknown = computed(() => {
-  const known = new Set([...props.variables.map(name => name.toUpperCase()), ...flexSignatureVariables])
-  return [...new Set([...display.value.matchAll(/<<(VR_[\p{L}\d_]+)>>/giu)]
-    .map(match => match[1]!).filter(name => !known.has(name.toUpperCase())))]
+  const known = new Set(props.variableGroups.flatMap(group => group.names.map(name => name.toUpperCase())))
+  return [...new Set([...display.value.matchAll(/<<\s*(VR_[\p{L}\d_]+)\s*>>/giu)]
+    .map(match => match[1]!).filter(name => !known.has(name.toUpperCase()) && !isDesktopFlexVariable(name)))]
 })
 
-async function showSignature() {
-  if (formatted.value) formatted.value.open = true
-  await nextTick()
-  const signature = formatted.value?.querySelector<HTMLElement>('[data-signature-start]')
-  signature?.focus({ preventScroll: true })
-  signature?.scrollIntoView({ block: 'center' })
+function showSignature() {
+  const field = preview.value
+  const target = signature.value
+  if (!field || !target) return
+  field.focus()
+  field.setSelectionRange(target.start, target.end)
+  const lineHeight = parseFloat(getComputedStyle(field).lineHeight)
+  field.scrollTop = Math.max(0, target.line * lineHeight - field.clientHeight / 3)
+}
+
+function showOrigin() {
+  copyStatus.value = ''
+  origin.value?.showModal()
+}
+
+async function copyOrigin() {
+  try {
+    await navigator.clipboard.writeText(raw.value)
+    copyStatus.value = 'Origem copiada.'
+  } catch {
+    originSource.value?.focus()
+    originSource.value?.select()
+    copyStatus.value = 'Origem selecionada. Use Ctrl+C ou o comando Copiar.'
+  }
 }
 
 function resetDraft() {
+  history.value = []
   raw.value = props.value
   draftBase = props.value
   updatedOutsideEditor.value = false
   error.value = notice.value = ''
 }
 
-function edit(action: PrintAction, value?: string) {
+function selectionOf(field: HTMLTextAreaElement): PrintSelection {
+  return { start: field.selectionStart, end: field.selectionEnd, direction: field.selectionDirection }
+}
+
+function applyEdit(next: string, selection: PrintSelection) {
+  if (next === raw.value) return
+  history.value = [...history.value.slice(-99), { raw: raw.value, selection }]
+  raw.value = next
+}
+
+async function undoEdit() {
+  const field = preview.value
+  const snapshot = history.value.at(-1)
+  previewSelection = undefined
+  if (!field || !snapshot) {
+    if (field && field.value !== display.value) field.value = display.value
+    return
+  }
+  history.value = history.value.slice(0, -1)
+  raw.value = snapshot.raw
+  error.value = ''
+  notice.value = 'Edição desfeita.'
+  await nextTick()
+  if (field.value !== display.value) field.value = display.value
+  field.focus({ preventScroll: true })
+  const { start, end, direction } = snapshot.selection
+  field.setSelectionRange(start, end, direction)
+}
+
+async function edit(action: PrintAction, value?: string) {
   const field = preview.value
   if (!field) return
   const { selectionStart, selectionEnd, selectionDirection } = field
   error.value = notice.value = ''
   try {
-    raw.value = updateFlexPrint(raw.value, display.value, selectionStart, selectionEnd, action, value)
-    if (action !== 'replace' && action !== 'insert') {
-      if (formatted.value) formatted.value.open = true
-      field.focus({ preventScroll: true })
+    applyEdit(updateFlexPrint(raw.value, display.value, selectionStart, selectionEnd, action, value),
+      { start: selectionStart, end: selectionEnd, direction: selectionDirection })
+    await nextTick()
+    field.focus({ preventScroll: true })
+    if (action === 'insert') {
+      const caret = selectionEnd + (value?.length ?? 0)
+      field.setSelectionRange(caret, caret)
+      notice.value = 'Variável inserida. Use Aplicar texto para incluir no modelo.'
+    } else {
       field.setSelectionRange(selectionStart, selectionEnd, selectionDirection)
-      notice.value = 'Formatação atualizada na prévia. Use Aplicar texto para incluir no modelo.'
+      notice.value = 'Formatação atualizada. Use Aplicar texto para incluir no modelo.'
     }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'Falha ao aplicar a alteração.'
-    if (origin.value) origin.value.open = true
   }
 }
 
-function editSource(event: Event) {
-  const value = (event.target as HTMLTextAreaElement).value
-  const normalized = sourceDisplay.value
-  if (value === normalized) return
-  // Map the changed span back into the legacy source, keeping existing line breaks outside it.
-  let start = 0
-  while (start < value.length && start < normalized.length && value[start] === normalized[start]) start++
-  let end = 0
-  while (end < value.length - start && end < normalized.length - start
-    && value[value.length - end - 1] === normalized[normalized.length - end - 1]) end++
-  const matches = [...raw.value.matchAll(/\r\n|[\s\S]/g)]
-  const from = matches[start]?.index ?? raw.value.length
-  const to = matches[normalized.length - end]?.index ?? raw.value.length
-  const newline = raw.value.match(/\r\n|\r|\n/)?.[0] ?? '\r\n'
-  raw.value = raw.value.slice(0, from) + value.slice(start, value.length - end).replaceAll('\n', newline) + raw.value.slice(to)
+let previewSelection: PrintSelection | undefined
+let composing = false
+
+function rememberPreviewSelection(event: Event) {
+  if (composing) return
+  previewSelection = selectionOf(event.target as HTMLTextAreaElement)
+}
+
+function beforePreviewInput(event: InputEvent) {
+  if (composing) return
+  if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
+    if (!event.cancelable) return
+    event.preventDefault()
+    if (event.inputType === 'historyUndo') void undoEdit()
+    return
+  }
+  rememberPreviewSelection(event)
+  const field = event.target as HTMLTextAreaElement
+  const selection = previewSelection!
+  if (selection.start !== selection.end || !event.cancelable) return
+  const backward = event.inputType === 'deleteContentBackward'
+  if (!backward && event.inputType !== 'deleteContentForward') return
+  const marker = flexPrintMarkerAtDeleteEdge(display.value, selection.start, backward)
+  if (!marker) return
+  event.preventDefault()
+  previewSelection = undefined
+  error.value = notice.value = ''
+  try {
+    applyEdit(updateFlexPrint(raw.value, display.value, marker.start, marker.end, 'replace'), selection)
+    void nextTick(() => field.setSelectionRange(marker.start, marker.start))
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : 'Falha ao remover a variável.'
+  }
+}
+
+function onEditorKeydown(event: KeyboardEvent) {
+  if (composing || event.isComposing || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey
+    || event.key.toLowerCase() !== 'z') return
+  event.preventDefault()
+  event.stopPropagation()
+  void undoEdit()
+}
+
+function editPreview(event: Event) {
+  if (composing) return
+  const field = event.target as HTMLTextAreaElement
+  const inputType = (event as InputEvent).inputType
+  if (inputType === 'historyUndo') {
+    void undoEdit()
+    return
+  }
+  if (inputType === 'historyRedo') {
+    field.value = display.value
+    return
+  }
+  const previous = display.value
+  const selection = previewSelection
+  previewSelection = undefined
+  if (field.value === previous) return
+  error.value = notice.value = ''
+  const change = flexPrintInputRange(previous, field.value, selection?.start ?? field.selectionStart, field.selectionEnd)
+  try {
+    applyEdit(updateFlexPrint(raw.value, previous, change.start, change.end, 'replace', change.value),
+      selection ?? { start: change.start, end: change.end, direction: 'none' })
+  } catch (cause) {
+    field.value = previous
+    field.setSelectionRange(selection?.start ?? change.start, selection?.end ?? change.end, selection?.direction)
+    error.value = cause instanceof Error ? cause.message : 'Falha ao editar a prévia.'
+  }
+}
+
+function startPreviewComposition(event: CompositionEvent) {
+  rememberPreviewSelection(event)
+  composing = true
+}
+
+function endPreviewComposition(event: CompositionEvent) {
+  composing = false
+  editPreview(event)
 }
 
 function save() {
@@ -98,6 +226,7 @@ function save() {
   try {
     props.validate(raw.value)
     emit('update', raw.value)
+    history.value = []
     error.value = ''
     notice.value = 'Texto de impressão aplicado ao modelo.'
   } catch (cause) {
@@ -109,53 +238,71 @@ function save() {
 
 <template>
   <StudioDsCard title="Texto de impressão">
-    <div v-if="appliedSignature" class="signature-status mb-3 flex flex-wrap items-center justify-between gap-2">
+    <div v-if="signature" class="signature-status mb-3 flex flex-wrap items-center justify-between gap-2">
       <p role="status">Bloco de assinatura presente no texto de impressão do modelo.</p>
-      <StudioDsButton v-if="signatureIndex >= 0" variant="secondary" icon="bi-arrow-down-circle" @click="showSignature">
+      <StudioDsButton variant="secondary" icon="bi-arrow-down-circle" @click="showSignature">
         Localizar assinatura
       </StudioDsButton>
     </div>
     <p v-if="updatedOutsideEditor" role="alert" class="mb-3 text-sm text-ds-danger">
       O texto do modelo mudou enquanto esta aba tinha uma edição pendente. Seu texto foi preservado. Copie o trecho que deseja manter e descarte a edição para carregar o texto atualizado.
     </p>
-    <p class="mb-3 text-sm">Selecione um trecho para formatar. O alinhamento se aplica aos parágrafos que a seleção toca.</p>
-    <label class="print-field">Prévia para seleção
-      <textarea ref="preview" :value="display" rows="12" readonly />
+    <p id="flex-print-preview-help" class="mb-3 text-sm">Selecione uma variável inteira para apagá-la. Use Ctrl+Z para desfazer uma edição do rascunho e Aplicar texto para confirmar.</p>
+    <label class="print-field">Edição do texto
+      <textarea ref="preview" :value="display" rows="14" wrap="off" aria-describedby="flex-print-preview-help"
+        @keydown="onEditorKeydown" @beforeinput="beforePreviewInput" @input="editPreview"
+        @compositionstart="startPreviewComposition" @compositionend="endPreviewComposition" />
     </label>
     <div class="print-controls">
+      <StudioDsButton variant="secondary" icon="bi-arrow-counterclockwise" :disabled="!history.length" @click="undoEdit">Desfazer</StudioDsButton>
       <StudioDsButton v-for="[action, label] in buttons" :key="action" variant="secondary" :disabled="!isFlexRtf(raw)" @click="edit(action)">{{ label }}</StudioDsButton>
     </div>
-    <details ref="formatted" class="mt-4" open>
-      <summary>Prévia formatada</summary>
-      <div class="print-paper">
-        <p v-for="(paragraph, index) in paragraphs" :key="index" :style="{ textAlign: paragraph.align }"
-          :data-signature-start="index === signatureIndex ? '' : undefined"
-          :tabindex="index === signatureIndex ? -1 : undefined"
-          :class="{ 'signature-line': signatureIndex >= 0 && index >= signatureIndex && index < signatureIndex + 4 }">
-          <span v-for="(run, i) in paragraph.runs" :key="i"
-            :class="{ 'is-bold': run.bold, 'is-italic': run.italic, 'is-underlined': run.underline }">{{ run.text }}</span>
-        </p>
-      </div>
-    </details>
     <div class="print-controls">
-      <label class="print-field">Texto de substituição<input v-model="replacement"></label>
-      <StudioDsButton variant="secondary" @click="edit('replace', replacement)">Substituir seleção</StudioDsButton>
-      <label class="print-field">Variável
-        <select v-model="variable">
+      <label class="print-field variable-filter-field">Buscar variável do modelo
+        <input v-model="modelQuery" type="search" placeholder="Ex.: peso ou altura"
+          aria-controls="flex-model-print-variable" autocomplete="off" />
+      </label>
+      <label class="print-field variable-filter-field">Variável do modelo
+        <select id="flex-model-print-variable" v-model="variable" :disabled="!modelMatches.length">
           <option value="" disabled>Selecionar variável</option>
-          <option v-for="name in variables" :key="name">{{ name }}</option>
+          <optgroup v-for="group in modelMatches" :key="group.id" :label="group.label">
+            <option v-for="name in group.names" :key="name" :value="name">{{ name }}</option>
+          </optgroup>
         </select>
       </label>
-      <StudioDsButton variant="secondary" :disabled="!variable" @click="edit('insert', '<<' + variable + '>>')">Inserir variável</StudioDsButton>
+      <StudioDsButton variant="secondary" :disabled="!variable" @click="edit('insert', '<<' + variable + '>>')">Inserir do modelo</StudioDsButton>
     </div>
-    <p v-if="unknown.length" class="mt-3 text-sm break-words">Referências desconhecidas: {{ unknown.join(', ') }}.</p>
-    <details ref="origin" class="mt-4">
-      <summary>Origem {{ isFlexRtf(raw) ? 'RTF' : 'do texto' }}</summary>
-      <label class="print-field mt-2">Editar origem
-        <textarea :value="sourceDisplay" rows="12" spellcheck="false" @input="editSource" />
-      </label>
-    </details>
+    <p v-if="!modelMatches.length" role="status" class="mt-2 text-sm">Nenhuma variável do modelo encontrada.</p>
     <div class="print-controls">
+      <label class="print-field variable-filter-field">Buscar variável nativa
+        <input v-model="nativeQuery" type="search" placeholder="Ex.: paciente, CRM ou assinatura"
+          aria-controls="flex-native-print-variable" autocomplete="off" />
+      </label>
+      <label class="print-field variable-filter-field">Variável nativa de impressão
+        <select id="flex-native-print-variable" v-model="nativeVariable" :disabled="!nativeMatches.length">
+          <option value="" disabled>Selecionar variável nativa</option>
+          <option v-for="name in nativeMatches" :key="name" :value="name">{{ name }}</option>
+        </select>
+      </label>
+      <StudioDsButton variant="secondary" :disabled="!nativeVariable" @click="edit('insert', '<<' + nativeVariable + '>>')">Inserir nativa</StudioDsButton>
+    </div>
+    <p v-if="!nativeMatches.length" role="status" class="mt-2 text-sm">Nenhuma variável nativa encontrada.</p>
+    <p v-if="unknown.length" class="mt-3 text-sm break-words">Referências desconhecidas: {{ unknown.join(', ') }}.</p>
+    <dialog ref="origin" class="origin-dialog" aria-labelledby="flex-print-origin-title">
+      <h2 id="flex-print-origin-title" class="font-manrope text-lg font-semibold">Origem {{ isFlexRtf(raw) ? 'RTF' : 'do texto' }}</h2>
+      <label class="print-field mt-2">Conteúdo original do rascunho
+        <textarea ref="originSource" :value="raw" rows="14" wrap="off" readonly spellcheck="false" />
+      </label>
+      <div class="print-controls">
+        <StudioDsButton variant="secondary" icon="bi-copy" @click="copyOrigin">Copiar origem</StudioDsButton>
+        <StudioDsButton variant="secondary" autofocus @click="origin?.close()">Fechar</StudioDsButton>
+      </div>
+      <p role="status" class="mt-2 text-sm">{{ copyStatus }}</p>
+    </dialog>
+    <div class="print-controls">
+      <StudioDsButton variant="secondary" icon="bi-code-slash" aria-haspopup="dialog" @click="showOrigin">
+        Ver origem {{ isFlexRtf(raw) ? 'RTF' : 'do texto' }}
+      </StudioDsButton>
       <StudioDsButton :disabled="raw === props.value || updatedOutsideEditor" @click="save">Aplicar texto</StudioDsButton>
       <StudioDsButton variant="ghost" :disabled="raw === props.value" @click="resetDraft">Descartar edição</StudioDsButton>
     </div>
@@ -169,12 +316,15 @@ function save() {
 .print-field :is(textarea, input, select) { width: 100%; border: 1px solid var(--ds-divider, #87929c); border-radius: .4rem; padding: .5rem; background: var(--ds-surface, Canvas); color: inherit; }
 .print-field textarea { font-family: monospace; }
 .print-controls { display: flex; flex-wrap: wrap; align-items: end; gap: .45rem; margin-top: .6rem; }
-.print-paper { max-height: 26rem; overflow: auto; padding: 1rem; border: 1px solid var(--ds-divider, #87929c); white-space: pre-wrap; overflow-wrap: anywhere; }
-.print-paper p { min-height: 1.25em; margin: 0; }
-.print-paper .is-bold { font-weight: bold; }
-.print-paper .is-italic { font-style: italic; }
-.print-paper .is-underlined { text-decoration: underline; }
-.signature-status, .signature-line { background: color-mix(in srgb, var(--ds-primary, Highlight) 12%, transparent); }
-.signature-status { padding: .5rem .65rem; border-radius: .4rem; }
-.signature-line { border-inline-start: 3px solid var(--ds-primary, Highlight); padding-inline-start: .5rem; }
+.print-field :is(select, input[type='search']) { min-height: 44px; max-width: 100%; }
+.variable-filter-field { width: min(100%, 20rem); }
+.variable-filter-field :is(input, select):focus-visible { outline: 2px solid var(--ds-primary, Highlight); outline-offset: 2px; }
+.print-field textarea { resize: vertical; line-height: 1.5; }
+.signature-status { padding: .5rem .65rem; border-radius: .4rem; background: color-mix(in srgb, var(--ds-primary, Highlight) 12%, transparent); }
+.origin-dialog {
+  margin: auto; width: min(54rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 1.5rem); overflow: auto;
+  padding: 1rem; border: 1px solid var(--ds-divider, #87929c); border-radius: .75rem;
+  background: var(--ds-surface, Canvas); color: var(--ds-text, CanvasText);
+}
+.origin-dialog::backdrop { background: #0008; }
 </style>

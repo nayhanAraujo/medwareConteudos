@@ -3,29 +3,31 @@ const ansi = new TextDecoder('windows-1252')
 
 type TextStyle = { bold: boolean, italic: boolean, underline: boolean }
 type Paragraph = { align: 'left' | 'center' | 'right' | 'justify', runs: (TextStyle & { text: string })[] }
-type RtfSpan = { start: number, end: number }
+type RtfSpan = { start: number, end: number, unicodeFallback: number }
 type MappedParagraph = { characters: RtfSpan[], break?: RtfSpan, restoreAlignment?: string }
 const regular: TextStyle = { bold: false, italic: false, underline: false }
 const alignment = { ql: 'left', qc: 'center', qr: 'right', qj: 'justify' } as const
 
-export function flexPreviewText(text: string) {
-  return flexPreviewParagraphs(text).map(p => p.runs.map(run => run.text).join('')).join('\n')
+export function flexPreviewText(text: string, keepTrailingLine = false) {
+  return flexPreviewParagraphs(text, keepTrailingLine).map(p => p.runs.map(run => run.text).join('')).join('\n')
 }
 
-export function flexPreviewParagraphs(text: string): Paragraph[] {
-  return parseFlexPreview(text, false).paragraphs
+export function flexPreviewParagraphs(text: string, keepTrailingLine = false): Paragraph[] {
+  return parseFlexPreview(text, false, keepTrailingLine).paragraphs
 }
 
-export function flexPreviewSourceMap(text: string) {
-  return parseFlexPreview(text, true)
+export function flexPreviewSourceMap(text: string, keepTrailingLine = false) {
+  return parseFlexPreview(text, true, keepTrailingLine)
 }
 
-function parseFlexPreview(text: string, track: boolean) {
+function parseFlexPreview(text: string, track: boolean, keepTrailingLine: boolean) {
   const source = text.trimStart()
   const base = text.length - source.length
   const map: MappedParagraph[] = []
+  const undelimitedControlEnds = new Set<number>()
+  let rootUnicodeFallback = 1
   if (!/^\{\\rtf\d/i.test(source)) {
-    return { paragraphs: [{ align: 'left', runs: [{ ...regular, text }] }] as Paragraph[], map, rootEnd: -1 }
+    return { paragraphs: [{ align: 'left', runs: [{ ...regular, text }] }] as Paragraph[], map, rootEnd: -1, rootUnicodeFallback, undelimitedControlEnds }
   }
 
   let state = { hidden: false, unicodeFallback: 1, ...regular, align: 'left' as Paragraph['align'] }
@@ -57,13 +59,15 @@ function parseFlexPreview(text: string, track: boolean) {
     const [, hex, control, parameter, symbol, group, literal] = token
     const word = control?.toLowerCase()
     const start = base + token.index!
-    const span = { start, end: start + token[0].length }
+    const span = { start, end: start + token[0].length, unicodeFallback: state.unicodeFallback }
+    if (track && word && !token[0].endsWith(' ')) undelimitedControlEnds.add(span.end)
     if (group === '{') {
       if (!stack.length && rootEnd !== -1) balanced = false
       stack.push(state)
       state = { ...state }
     } else if (group === '}') {
       if (!stack.length) balanced = false
+      if (stack.length === 1) rootUnicodeFallback = state.unicodeFallback
       state = stack.pop() ?? state
       skip = 0
       if (!stack.length) rootEnd = start
@@ -71,7 +75,7 @@ function parseFlexPreview(text: string, track: boolean) {
       state.hidden = true
     } else if (word === 'bin' && Number(parameter) > 0) {
       // Embedded binary data cannot be interpreted as preview text.
-      return { paragraphs: [{ align: 'left', runs: [{ ...regular, text: 'Conteúdo RTF incorporado' }] }] as Paragraph[], map: [], rootEnd: -1 }
+      return { paragraphs: [{ align: 'left', runs: [{ ...regular, text: 'Conteúdo RTF incorporado' }] }] as Paragraph[], map: [], rootEnd: -1, rootUnicodeFallback, undelimitedControlEnds }
     } else if (state.hidden) {
       continue
     } else if (word === 'uc') {
@@ -116,9 +120,9 @@ function parseFlexPreview(text: string, track: boolean) {
     if (track) map.push(mapped)
   }
   const last = paragraphs.at(-1)?.runs.at(-1)
-  if (last?.text.endsWith('\n')) {
+  if (!keepTrailingLine && last?.text.endsWith('\n')) {
     last.text = last.text.slice(0, -1)
     map.at(-1)?.characters.pop()
   }
-  return { paragraphs, map, rootEnd: balanced && !stack.length ? rootEnd : -1 }
+  return { paragraphs, map, rootEnd: balanced && !stack.length ? rootEnd : -1, rootUnicodeFallback, undelimitedControlEnds }
 }

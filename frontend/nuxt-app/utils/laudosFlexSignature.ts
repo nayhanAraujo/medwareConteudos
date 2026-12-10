@@ -16,6 +16,14 @@ export function findFlexSignatureBlock(paragraphs: readonly string[]) {
     && parts[index + 2] === 2 && parts[index + 3] === 3)
 }
 
+export function flexSignatureSelection(text: string) {
+  const lines = text.split('\n')
+  const line = findFlexSignatureBlock(lines)
+  if (line < 0) return
+  const start = lines.slice(0, line).reduce((offset, content) => offset + content.length + 1, 0)
+  return { line, start, end: start + lines.slice(line, line + 4).join('\n').length }
+}
+
 export function isFlexSignatureInstruction(instruction: string) {
   return /^adicione (?:a )?estrutura da assinatura[.!]?$/iu.test(instruction.trim())
 }

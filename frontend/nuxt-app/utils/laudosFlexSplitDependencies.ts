@@ -1,10 +1,12 @@
 import { flexPreviewSourceMap, flexPreviewText } from './laudosFlexPreview.ts'
 
+import { isNativeFlexPrintVariable } from './laudosFlexNativeVariables.ts'
+
 const marker = /<<\s*(VR_[\p{L}\d_]+)\s*>>/giu
 const variableName = /^VR_[\p{L}\d_]+$/iu
 const quoted = /"((?:[^"]|"")*)"/g
 // ScriptDll supplies these values from the appointment even without a model control.
-const hostVariable = new Set(['VR_ASSINATURA', 'VR_MEDICO', 'VR_CRMMEDICO', 'VR_UFCONSELHOMEDICO', 'VR_LAUDO',
+const legacyHostVariable = new Set(['VR_ASSINATURA', 'VR_MEDICO', 'VR_CRMMEDICO', 'VR_UFCONSELHOMEDICO', 'VR_LAUDO',
   'VR_TEXTOLAUDO', 'VR_ESPECIALIDADEMEDICO', 'VR_CODIGOPACIENTE', 'VR_CODIGOOPERADORA',
   'VR_UFMEDICO', 'VR_HORAAGENDADA', 'VR_DATAAGENDADA', 'VR_SIGLACONSELHO', 'VR_DATAEXAME',
   'VR_NOMEPACIENTE', 'VR_TIPOEXAME', 'VR_NUMEROEXAME', 'VR_NUMEROEXECUCAO', 'VR_DATANASC',
@@ -13,7 +15,7 @@ const hostVariable = new Set(['VR_ASSINATURA', 'VR_MEDICO', 'VR_CRMMEDICO', 'VR_
 // FuncoesTexto composes its arguments without reading or changing form objects.
 const recognizedAccess = new Set(['OBJETOS', 'INDEXVARIAVEL', 'IRPARAOBJETO', 'NAOIMPRIMIRTEXTOLAUDO',
   'TEXTOINSERETXT', 'TEXTOINSERECHK', 'TEXTOINSERE', 'TEXTOCONJUNCAOE'])
-export const isDesktopFlexVariable = (name: string) => hostVariable.has(name)
+export const isDesktopFlexVariable = (name: string) => legacyHostVariable.has(name) || isNativeFlexPrintVariable(name)
 
 export function flexMrdRefs(source: string) {
   if (!source.startsWith('Medware ')) throw new Error('Formato MRD não reconhecido.')

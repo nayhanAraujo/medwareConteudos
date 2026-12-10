@@ -70,6 +70,18 @@ const printVariables = computed(() => [...new Set([...reservedVariables.value, .
   ...records.value?.normals.map(item => item.variable) ?? []])].filter(name => /^VR_/i.test(name)).sort())
 const normalize = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 const clickRecords = computed(() => new Map(guides.value.flatMap(guide =>
+const printVariableGroups = computed(() => {
+  const modelVariable = /^VR_/i
+  const groups = guides.value.map(guide => ({
+    id: guide.id,
+    label: guide.title.replaceAll('!!', ' / '),
+    names: [...new Set(guide.objects.map(object => object.variable).filter(name => modelVariable.test(name)))].sort(),
+  })).filter(group => group.names.length)
+  const grouped = new Set(groups.flatMap(group => group.names.map(name => name.toUpperCase())))
+  const other = printVariables.value.filter(name => !grouped.has(name.toUpperCase()))
+  if (other.length) groups.push({ id: -1, label: 'Outras variáveis do modelo', names: other })
+  return groups
+})
   guide.objects.filter(field => field.clickEditable).map(field => [field.id, field] as const))))
 const functions = computed(() => model.value?.functions ?? [])
 const matches = computed(() => functions.value.filter(fn =>
@@ -519,7 +531,7 @@ async function download() {
       <StudioLaudosFlexRecordsEditor v-if="records" v-show="workspace === 'options'" :key="'options' + fileVersion"
         class="mt-2" mode="options" :records="records" :variables="controlVariables" :validate="validateRecords" @update="updateRecords" @pending="unapplied.options = $event" />
       <StudioLaudosFlexPrintEditor v-if="records?.print != null" v-show="workspace === 'print'" :key="'print' + fileVersion"
-        class="mt-2" :value="records.print" :variables="printVariables" :validate="validatePrint" @update="updatePrint" @pending="unapplied.print = $event" />
+        class="mt-2" :value="records.print" :variable-groups="printVariableGroups" :validate="validatePrint" @update="updatePrint" @pending="unapplied.print = $event" />
       <StudioDsCard v-else-if="model && workspace === 'print'" class="mt-2">
         <p>O modelo não contém um bloco de texto de impressão.</p>
       </StudioDsCard>
