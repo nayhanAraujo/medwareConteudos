@@ -4,6 +4,7 @@ import { flexVisualVariableNames, readFlexVisual, writeFlexVisual, type FlexGuid
 import { flexRecordControlVariables, readFlexRecords, writeFlexRecords, type FlexRecords } from '~/utils/laudosFlexRecords'
 import { saveFlexBackup, type FlexFolder } from '~/utils/laudosFlexBackup'
 import { prepareFlexSplit } from '~/utils/laudosFlexSplit'
+import { prepareFlexOptionalDecimals, writeFlexOptionalDecimals } from '~/utils/laudosFlexDecimalFormats'
 import { stageFlexSplitChanges, type FlexSplitChange } from '~/utils/laudosFlexSplitRepair'
 
 definePageMeta({ layout: 'studio', studioAction: 'converter' })
@@ -38,6 +39,7 @@ const records = shallowRef<FlexRecords>()
 const fileVersion = ref(0)
 const workspace = ref<typeof areas[number][0]>('visual')
 const layoutChanged = ref(false)
+const optionalDecimals = shallowRef<ReadonlySet<number>>(new Set())
 const reservedVariables = shallowRef<string[]>([])
 const originalControlVariables = shallowRef<string[]>([])
 const folder = shallowRef<FlexFolder>()
@@ -223,6 +225,7 @@ async function openFile() {
     workspace.value = parsedGuides.length ? 'visual' : parsed.functions.length ? 'functions'
       : parsedRecords.normals.length ? 'normals' : parsedRecords.options.length ? 'options' : 'print'
     layoutChanged.value = false
+    optionalDecimals.value = new Set()
     filename.value = file.name
     selected.value = parsed.functions[0]?.start
     edits.clear()
@@ -261,9 +264,22 @@ function updateLayout(next: FlexGuide[]) {
 
 function combined(next = records.value, nextGuides = guides.value, nextEdits: ReadonlyMap<number, string> = edits) {
   if (!model.value) throw new Error('Abra um modelo antes de editar.')
-  const functions = writeFlex(model.value, nextEdits)
+  const functions = writeFlexOptionalDecimals(writeFlex(model.value, nextEdits), optionalDecimals.value)
   const visual = layoutChanged.value || nextGuides !== guides.value ? writeFlexVisual(functions, nextGuides) : functions
   return next && next !== originalRecords.value ? writeFlexRecords(visual, next, originalRecords.value) : visual
+}
+
+function prepareDecimals(target: Parameters<typeof prepareFlexOptionalDecimals>[2], selection: ReadonlySet<number>, choices: ReadonlyMap<string, number>) {
+  if (!model.value) throw new Error('Abra um modelo antes de editar.')
+  const prepared = prepareFlexOptionalDecimals(model.value.original, optionalDecimals.value, target, guides.value, selection, choices)
+  writeFlexOptionalDecimals(model.value.original, prepared.next)
+  return prepared
+}
+
+function updateDecimals(next: ReadonlySet<number>) {
+  optionalDecimals.value = next
+  dirty.value = true
+  error.value = status.value = ''
 }
 
 function validateRecords(next: FlexRecords) {
@@ -417,6 +433,7 @@ async function download() {
 <template>
   <div>
     <StudioDsPageHeader v-if="!model" title="Laudos Flex (VBScript)" subtitle="Edite o formulário e as funções de um modelo local." icon="bi-file-earmark-code" />
+    <h1 v-else class="sr-only">Laudos Flex (VBScript)</h1>
     <div class="flex-workspace">
       <div class="file-toolbar">
         <StudioDsButton class="file-picker" variant="secondary" icon="bi-folder2-open" :disabled="busy" @click="chooseFolder">
@@ -487,11 +504,14 @@ async function download() {
         :reserved-variables="[...reservedVariables, ...records?.normals.map(item => item.variable) ?? []]"
         :disabled="busy"
         :validate-addition="validateLayout"
+        :optional-decimals="optionalDecimals"
+        :prepare-decimals="prepareDecimals"
         :print="records?.print"
         :signature-function-count="functions.filter(fn => fn.recordType === 'FC' && fn.variable.toUpperCase() === 'VR_ASSINATURA').length"
         :validate-print="validatePrint"
         :load-rules="loadRules"
         @update:guides="updateLayout"
+        @update:optional-decimals="updateDecimals"
         @update:print="updatePrint"
       />
       <StudioLaudosFlexRecordsEditor v-if="records" v-show="workspace === 'normals'" :key="'normals' + fileVersion"

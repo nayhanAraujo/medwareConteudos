@@ -10,8 +10,8 @@ export function useAppMenu(): AppMenuItem[] {
   return [
     { label: 'Dashboards', path: '/', icon: 'speedometer2', exact: true },
     { label: 'Visualizar Conteúdos', path: '/conteudos', icon: 'boxes' },
+    ...(auth.can('studio', 'visualizar') ? [{ label: 'Studio 2.0', path: '/studio', icon: 'code-slash' }] : []),
     { label: 'Biblioteca', path: '/biblioteca', icon: 'journal-bookmark' },
-    ...(auth.isAdmin ? [{ label: 'Automações', path: '/automacoes', icon: 'diagram-3' }] : []),
     ...(auth.can('avaliacoes', 'visualizar') ? [{ label: 'Central de Avaliações', path: '/avaliacoes', icon: 'chat-square-heart' }] : [])
   ]
 }

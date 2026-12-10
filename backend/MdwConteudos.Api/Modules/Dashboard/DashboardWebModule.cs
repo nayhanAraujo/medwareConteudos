@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Globalization;
 using Dapper;
+using FirebirdSql.Data.FirebirdClient;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,6 +19,7 @@ public interface IDashboardService
 {
     Task<DashboardStats> GetStatsAsync(CancellationToken ct);
     Task<IReadOnlyList<DashboardActivityItem>> GetActivityAsync(CancellationToken ct);
+    Task<DashboardActivityInsights> GetActivityInsightsAsync(string period, string? responsavel, CancellationToken ct);
     Task<IReadOnlyList<DashboardReferenciasAnoItem>> GetReferenciasPorAnoAsync(CancellationToken ct);
 }
 
@@ -30,7 +32,9 @@ public sealed record DashboardStats(
     int Paineis,
     int ModelosMensagens,
     int Impressos,
-    int Usuarios);
+    int Usuarios,
+    int Pacotes,
+    IReadOnlyList<string> Unavailable);
 
 public sealed record DashboardActivityItem(
     string User,
@@ -42,33 +46,38 @@ public sealed record DashboardActivityItem(
 
 public sealed record DashboardReferenciasAnoItem(string Year, int Total);
 
-public sealed class DashboardService(IFirebirdConnectionFactory db) : IDashboardService
+public sealed partial class DashboardService(IFirebirdConnectionFactory db, ILogger<DashboardService> logger) : IDashboardService
 {
     public async Task<DashboardStats> GetStatsAsync(CancellationToken ct)
     {
         await using var conn = await db.OpenConnectionAsync(ct);
-        async Task<int> Count(string table)
+        var unavailable = new List<string>();
+        async Task<int> Count(string table, string metric)
         {
             try
             {
-                return await conn.ExecuteScalarAsync<int>($"SELECT COUNT(*) FROM {table}");
+                return await conn.ExecuteScalarAsync<int>(new CommandDefinition($"SELECT COUNT(*) FROM {table}", cancellationToken: ct));
             }
-            catch
+            catch (FbException ex) when (!ct.IsCancellationRequested)
             {
+                logger.LogWarning(ex, "Contagem indisponível no dashboard para {Metric}", metric);
+                unavailable.Add(metric);
                 return 0;
             }
         }
 
         return new DashboardStats(
-            await Count("VARIAVEIS"),
-            await Count("REFERENCIA"),
-            await Count("FORMULAS"),
-            await Count("SCRIPTLAUDO"),
-            await Count("RELATORIOS"),
-            await Count("PAINEIS"),
-            await Count("MODELOSMENSAGENS"),
-            await Count("IMPRESSO"),
-            await Count("USUARIO"));
+            await Count("VARIAVEIS", "variaveis"),
+            await Count("REFERENCIA", "referencias"),
+            await Count("FORMULAS", "formulas"),
+            await Count("SCRIPTLAUDO", "scripts"),
+            await Count("RELATORIOS", "relatorios"),
+            await Count("PAINEIS", "paineis"),
+            await Count("MODELOSMENSAGENS", "modelosMensagens"),
+            await Count("IMPRESSO", "impressos"),
+            await Count("USUARIO", "usuarios"),
+            await Count("PACOTES", "pacotes"),
+            unavailable);
     }
 
     public async Task<IReadOnlyList<DashboardActivityItem>> GetActivityAsync(CancellationToken ct)
@@ -121,26 +130,24 @@ public sealed class DashboardService(IFirebirdConnectionFactory db) : IDashboard
     public async Task<IReadOnlyList<DashboardReferenciasAnoItem>> GetReferenciasPorAnoAsync(CancellationToken ct)
     {
         await using var conn = await db.OpenConnectionAsync(ct);
-        try
-        {
-            var rows = await conn.QueryAsync(@"
+        var rows = await conn.QueryAsync(new CommandDefinition("""
                 SELECT r.ANO AS ANO, COUNT(*) AS TOTAL
                 FROM REFERENCIA r
                 GROUP BY r.ANO
-                ORDER BY r.ANO NULLS LAST");
+                ORDER BY r.ANO NULLS LAST
+                """, cancellationToken: ct));
 
-            return rows.Select(row =>
+        return rows.Select(row =>
             {
                 var d = (IDictionary<string, object>)row;
                 var year = FormatYear(d["ANO"]);
                 var total = Convert.ToInt32(d["TOTAL"]);
                 return new DashboardReferenciasAnoItem(year, total);
-            }).ToList();
-        }
-        catch
-        {
-            return [];
-        }
+            })
+            .GroupBy(row => row.Year)
+            .OrderBy(group => group.Key == "Sem ano")
+            .Select(group => new DashboardReferenciasAnoItem(group.Key, group.Sum(row => row.Total)))
+            .ToList();
     }
 
     private static string FormatYear(object? value)
@@ -152,7 +159,7 @@ public sealed class DashboardService(IFirebirdConnectionFactory db) : IDashboard
             return year > 0 ? year.ToString(CultureInfo.InvariantCulture) : "Sem ano";
         }
         var text = value.ToString()?.Trim();
-        return string.IsNullOrWhiteSpace(text) ? "Sem ano" : text;
+        return string.IsNullOrWhiteSpace(text) || text == "0" ? "Sem ano" : text;
     }
 
     private static async Task<IReadOnlyList<(DateTime At, DashboardActivityItem Item)>> QuerySourceAsync(
@@ -211,6 +218,15 @@ public sealed class DashboardController(IDashboardService service) : ControllerB
     [HttpGet("activity")]
     public async Task<IActionResult> Activity(CancellationToken ct)
         => Ok(ApiResponse.Ok(await service.GetActivityAsync(ct)));
+
+    [HttpGet("activity-insights")]
+    public async Task<IActionResult> ActivityInsights(CancellationToken ct, string period = "30d", string? responsavel = null)
+    {
+        if (period is not ("hoje" or "ontem" or "7d" or "30d"))
+            return BadRequest(ApiResponse.Fail("periodo_invalido", "Informe hoje, ontem, 7d ou 30d."));
+
+        return Ok(ApiResponse.Ok(await service.GetActivityInsightsAsync(period, responsavel, ct)));
+    }
 
     [HttpGet("referencias-por-ano")]
     public async Task<IActionResult> ReferenciasPorAno(CancellationToken ct)

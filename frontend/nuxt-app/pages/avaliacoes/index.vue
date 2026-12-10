@@ -1,7 +1,7 @@
 <template>
-  <div>
+  <div class="evaluation-center">
     <DsPageHeader title="Central de Avaliações" icon="chat-square-heart" />
-    <DsPageShell panel-class="!p-4 md:!p-6">
+    <DsPageShell class="evaluation-shell" panel-class="!p-4 md:!p-6">
       <DsAlert v-if="!canView" variant="error">Sem permissão para consultar avaliações.</DsAlert>
       <template v-else>
         <form class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3 border-b border-gray-200 pb-5" @submit.prevent="load(1)">
@@ -32,7 +32,7 @@
         </div>
         <p v-if="loading" class="py-10 text-center text-gray-500" role="status">Carregando avaliações...</p>
         <template v-else-if="!error">
-          <div v-if="rows.length" class="relative overflow-x-auto">
+          <div v-if="rows.length" class="relative overflow-x-auto" tabindex="0" role="region" aria-label="Tabela de avaliações">
             <table class="w-full text-sm text-left">
               <thead class="text-gray-500 border-b border-gray-200"><tr><th class="py-3 pr-4">Script / versão</th><th class="pr-4">Avaliador / clínica</th><th class="pr-4">Nota</th><th class="pr-4">Recomendação</th><th class="pr-4">Atualização</th><th class="pr-4">Acompanhamento</th><th class="pr-4">Publicação</th><th><span class="sr-only">Detalhes</span></th></tr></thead>
               <tbody><tr v-for="row in rows" :key="row.id" class="border-b border-gray-100 hover:bg-gray-50">
@@ -50,7 +50,7 @@
           <p v-else class="py-12 text-center text-gray-500">Nenhuma avaliação encontrada.</p>
           <div class="flex flex-wrap justify-between items-center gap-3 pt-4 text-sm">
             <span>{{ totalItems }} avaliações · Página {{ page }} de {{ Math.max(1,totalPages) }}</span>
-            <div class="flex gap-2"><DsButton variant="secondary" size="sm" icon="chevron-left" :disabled="page <= 1" @click="load(page - 1)">Anterior</DsButton><DsButton variant="secondary" size="sm" icon="chevron-right" :disabled="page >= totalPages" @click="load(page + 1)">Próxima</DsButton></div>
+            <div class="flex flex-wrap gap-2"><DsButton variant="secondary" size="sm" icon="chevron-left" :disabled="page <= 1" @click="load(page - 1)">Anterior</DsButton><DsButton variant="secondary" size="sm" icon="chevron-right" :disabled="page >= totalPages" @click="load(page + 1)">Próxima</DsButton></div>
           </div>
         </template>
       </template>
@@ -96,7 +96,7 @@
 
 <script setup lang="ts">
 import type { Avaliacao, AvaliacaoEvento, AvaliacaoResumo } from '~/composables/useAvaliacoesApi'
-definePageMeta({ layout: 'avaliacoes' })
+definePageMeta({ layout: 'default', mobileMenu: true })
 const auth = useAuthStore()
 const api = useAvaliacoesApi()
 const canView = computed(() => auth.can('avaliacoes', 'visualizar'))
@@ -166,3 +166,21 @@ function changes(event: AvaliacaoEvento) {
 }
 onMounted(() => load())
 </script>
+
+<style scoped>
+.evaluation-center { overflow-wrap: anywhere; }
+.evaluation-shell { margin-inline: 0; padding: .5rem 0 0; }
+.evaluation-center :deep(:is(input, select, button, textarea)) {
+  min-height: 44px;
+  min-width: 44px;
+  max-width: 100%;
+}
+.evaluation-center :deep(form > *) { min-width: 0; }
+@media (min-width: 851px) {
+  .evaluation-shell { margin-inline: -.25rem; padding: 2rem 1.5rem; }
+  .evaluation-center :deep(:is(input, select, button, textarea)) {
+    min-height: revert;
+    min-width: revert;
+  }
+}
+</style>

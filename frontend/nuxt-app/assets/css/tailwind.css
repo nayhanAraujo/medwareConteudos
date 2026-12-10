@@ -48,6 +48,32 @@
   --animate-slide-up: slideUp 0.8s ease-out forwards;
 }
 
+.ds-themed-content {
+  color-scheme: light;
+  --color-ds-page: #edf3fb;
+  --color-ds-surface: #f5f8fc;
+  --color-ds-glass: #e4edf8;
+  --color-ds-glass-border: #c4d0df;
+  --color-ds-text-secondary: #455975;
+  --color-ds-focus: #1d56ad;
+  background: var(--color-ds-page);
+  color: var(--color-ds-text);
+}
+
+[data-theme="dark"] .ds-themed-content {
+  color-scheme: dark;
+  --color-ds-page: #0f1726;
+  --color-ds-surface: #202e43;
+  --color-ds-surface-elevated: #182435;
+  --color-ds-glass: #141e2e;
+  --color-ds-glass-border: #33435b;
+  --color-ds-border: #33435b;
+  --color-ds-text: #edf4ff;
+  --color-ds-text-secondary: #b8c6da;
+  --color-ds-primary: #8bb8ff;
+  --color-ds-focus: #8bb8ff;
+}
+
 @keyframes fadeIn {
   from { opacity: 0; }
   to { opacity: 1; }

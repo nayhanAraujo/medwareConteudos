@@ -2,9 +2,9 @@
   <div
     class="flex flex-col items-center border rounded-2xl px-6 py-8 transition-all cursor-pointer animate-slide-up h-full relative"
     :class="[
-      theme.gradient,
-      theme.border,
-      theme.dark ? 'hover:shadow-ds-card text-white' : 'hover:shadow-lg',
+      semanticSurface ? 'bg-ds-surface-elevated border-ds-border' : [
+        theme.gradient, theme.border, theme.dark ? 'hover:shadow-ds-card text-white' : 'hover:shadow-lg'
+      ],
       delayIndex !== undefined ? delayClass(delayIndex) : ''
     ]"
     :role="interactive === false ? 'group' : 'button'"
@@ -22,15 +22,15 @@
       {{ badge }}
     </span>
 
-    <div class="w-12 h-12 rounded-full flex items-center justify-center mb-4" :class="theme.iconBg">
+    <div class="w-12 h-12 rounded-full flex items-center justify-center mb-4" :class="semanticSurface && theme.dark ? 'bg-ds-surface' : theme.iconBg">
       <img v-if="iconImage" :src="iconImage" alt="" width="40" height="40" class="object-contain" />
-      <i v-else :class="[`bi bi-${icon}`, theme.iconColor, 'text-xl']" />
+      <i v-else :class="[`bi bi-${icon}`, semanticSurface && theme.dark ? 'text-ds-primary' : theme.iconColor, 'text-xl']" aria-hidden="true" />
     </div>
 
-    <h3 class="font-semibold font-sans text-center" :class="theme.dark ? 'text-white' : 'text-ds-text'">
+    <h3 class="font-semibold font-sans text-center" :class="!semanticSurface && theme.dark ? 'text-white' : 'text-ds-text'">
       {{ title }}
     </h3>
-    <p class="text-sm mt-1 text-center" :class="theme.dark ? 'text-gray-300' : 'text-gray-600'">
+    <p class="text-sm mt-1 text-center" :class="semanticSurface ? 'text-ds-text-secondary' : theme.dark ? 'text-gray-300' : 'text-gray-600'">
       {{ desc }}
     </p>
     <slot />
@@ -46,6 +46,7 @@ const props = defineProps<{
   icon: string
   iconImage?: string | null
   interactive?: boolean
+  semanticSurface?: boolean
   themeName?: DsThemeName
   theme?: DsCardTheme
   badge?: string

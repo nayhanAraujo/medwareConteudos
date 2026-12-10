@@ -11,7 +11,7 @@ const output = new URL('../../../.codex-build/permissions/', import.meta.url)
 await mkdir(output, { recursive: true })
 const browser = await chromium.launch({ headless: true, executablePath: process.env.PLAYWRIGHT_BROWSER_PATH || undefined })
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } })
-const names = { studio: 'Studio', biblioteca: 'Biblioteca', 'aprovacao-conteudo': 'Aprovação de Conteúdo', conteudos: 'Conteúdos', relatorios: 'Relatórios', paineis: 'Painéis', assistente: 'Assistente', usuarios: 'Usuários', configuracoes: 'Configurações', variaveis: 'Variáveis', formulas: 'Fórmulas', referencias: 'Referências', scripts: 'Scripts', pacotes: 'Pacotes' }
+const names = { studio: 'Studio 2.0', biblioteca: 'Biblioteca', 'aprovacao-conteudo': 'Aprovação de Conteúdo', conteudos: 'Conteúdos', relatorios: 'Relatórios', paineis: 'Painéis', assistente: 'Assistente', usuarios: 'Usuários', configuracoes: 'Configurações', variaveis: 'Variáveis', formulas: 'Fórmulas', referencias: 'Referências', scripts: 'Scripts', pacotes: 'Pacotes' }
 const catalog = Object.entries(names).flatMap(([domain]) => {
   const actions = domain === 'biblioteca'
     ? ['visualizar']

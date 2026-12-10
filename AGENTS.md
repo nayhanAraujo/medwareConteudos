@@ -1,5 +1,9 @@
 # Regras do projeto para o Codex
 
+## Design System
+
+Antes de criar ou alterar qualquer interface nesta workspace, leia e aplique o [Design System do Medware SGC](docs/DESIGN_SYSTEM.md). O guia é a referência para componentes, temas, sidebar, acessibilidade e mobile-first.
+
 ## Implantação cliente/servidor
 
 - A aplicação (API/Nuxt) roda no **servidor**; o navegador e, quando aplicável, o Firebird clínico ficam na **máquina do usuário**.

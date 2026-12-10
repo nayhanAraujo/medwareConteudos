@@ -28,11 +28,11 @@ const variantClasses: Record<Variant, string> = {
   <button
     :type="type"
     :disabled="disabled || loading"
-    class="inline-flex h-10 min-h-10 cursor-pointer items-center justify-center gap-2 rounded-ds-btn px-4 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+    class="inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-2 rounded-ds-btn px-4 py-1.5 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 min-[851px]:min-h-10 min-[851px]:min-w-0"
     :class="variantClasses[variant]"
   >
-    <i v-if="loading" class="bi bi-arrow-repeat animate-spin" />
-    <i v-else-if="icon" :class="['bi', icon]" />
+    <i v-if="loading" class="bi bi-arrow-repeat animate-spin" aria-hidden="true" />
+    <i v-else-if="icon" :class="['bi', icon]" aria-hidden="true" />
     <slot />
   </button>
 </template>

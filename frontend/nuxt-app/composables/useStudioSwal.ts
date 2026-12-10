@@ -1,35 +1,18 @@
 import Swal from 'sweetalert2'
 import { compactDialogOptions, notificationOptions } from '~/utils/swalOptions'
-import type { StudioThemeMode } from '~/composables/useStudioTheme'
-
-function themeColors(mode: StudioThemeMode) {
-  if (mode === 'light') {
-    return {
-      background: '#FFFFFF',
-      color: '#243447',
-      muted: '#5c6b7a',
-      optionBg: '#f4f6f8',
-      optionBorder: '#d0d7de',
-      optionSelectedBg: '#e8f2fc',
-      optionSelectedBorder: '#0F6CBD',
-      confirmButtonColor: '#0F6CBD'
-    }
-  }
-
-  return {
-    background: '#2B2B2B',
-    color: '#F5F5F5',
-    muted: '#b0bac5',
-    optionBg: '#1f1f1f',
-    optionBorder: '#4a4a4a',
-    optionSelectedBg: '#1a2a3d',
-    optionSelectedBorder: '#0F6CBD',
-    confirmButtonColor: '#0F6CBD'
-  }
+const colors = {
+  background: 'var(--color-ds-surface-elevated)',
+  color: 'var(--color-ds-text)',
+  muted: 'var(--color-ds-text-secondary)',
+  optionBg: 'var(--color-ds-surface)',
+  optionBorder: 'var(--color-ds-field-border)',
+  optionSelectedBg: 'var(--color-ds-primary-light)',
+  optionSelectedBorder: 'var(--color-ds-primary-accent)',
+  confirmButtonColor: 'var(--color-ds-primary)',
 }
 
-function buildFormatPickerHtml(mode: StudioThemeMode) {
-  const c = themeColors(mode)
+function buildFormatPickerHtml() {
+  const c = colors
 
   const optionStyle = (selected: boolean) =>
     [
@@ -49,21 +32,21 @@ function buildFormatPickerHtml(mode: StudioThemeMode) {
   return `
 <div id="studio-format-picker" style="margin-top:0.75rem;text-align:left;">
   <label data-format="html" class="studio-format-option" style="${optionStyle(true)}">
-    <input type="radio" name="studio-conversion-format" value="html" checked style="margin-top:4px;accent-color:#0F6CBD;width:16px;height:16px;flex-shrink:0;">
+    <input type="radio" name="studio-conversion-format" value="html" checked style="margin-top:4px;accent-color:var(--color-ds-primary-accent);width:16px;height:16px;flex-shrink:0;">
     <span style="flex:1;min-width:0;">
       <strong style="display:block;font-size:0.95rem;margin-bottom:4px;color:${c.color};">HTML LaudosUX</strong>
       <span style="display:block;font-size:0.8125rem;line-height:1.4;color:${c.muted};">Preview visual com campos e scripts</span>
     </span>
   </label>
   <label data-format="modoTexto" class="studio-format-option" style="${optionStyle(false)}">
-    <input type="radio" name="studio-conversion-format" value="modoTexto" style="margin-top:4px;accent-color:#0F6CBD;width:16px;height:16px;flex-shrink:0;">
+    <input type="radio" name="studio-conversion-format" value="modoTexto" style="margin-top:4px;accent-color:var(--color-ds-primary-accent);width:16px;height:16px;flex-shrink:0;">
     <span style="flex:1;min-width:0;">
       <strong style="display:block;font-size:0.95rem;margin-bottom:4px;color:${c.color};">TXT Modo Texto</strong>
       <span style="display:block;font-size:0.8125rem;line-height:1.4;color:${c.muted};">Arquivo .txt importável no LaudosUX</span>
     </span>
   </label>
   <label data-format="jsonStudio" class="studio-format-option" style="${optionStyle(false)}">
-    <input type="radio" name="studio-conversion-format" value="jsonStudio" style="margin-top:4px;accent-color:#0F6CBD;width:16px;height:16px;flex-shrink:0;">
+    <input type="radio" name="studio-conversion-format" value="jsonStudio" style="margin-top:4px;accent-color:var(--color-ds-primary-accent);width:16px;height:16px;flex-shrink:0;">
     <span style="flex:1;min-width:0;">
       <strong style="display:block;font-size:0.95rem;margin-bottom:4px;color:${c.color};">JSON Studio</strong>
       <span style="display:block;font-size:0.8125rem;line-height:1.4;color:${c.muted};">Modelo { camposScript } com revisão de variáveis</span>
@@ -72,8 +55,8 @@ function buildFormatPickerHtml(mode: StudioThemeMode) {
 </div>`
 }
 
-function wireFormatPicker(mode: StudioThemeMode) {
-  const c = themeColors(mode)
+function wireFormatPicker() {
+  const c = colors
   const container = document.getElementById('studio-format-picker')
   if (!container) return
 
@@ -100,10 +83,7 @@ function wireFormatPicker(mode: StudioThemeMode) {
 
 /** Swal com tema do Conversor (Studio). */
 export function useStudioSwal() {
-  const { theme } = useStudioTheme()
-
   const toast = (message: string, icon: 'success' | 'error' | 'warning' | 'info' = 'info') => {
-    const colors = themeColors(theme.value)
     void Swal.fire({
       ...notificationOptions(message, icon),
       background: colors.background,
@@ -112,7 +92,6 @@ export function useStudioSwal() {
   }
 
   const confirm = (title: string, text?: string, labels: { confirm: string, cancel: string } = { confirm: 'Confirmar', cancel: 'Cancelar' }) => {
-    const colors = themeColors(theme.value)
     return Swal.fire({
       ...compactDialogOptions,
       titleText: title,
@@ -128,7 +107,6 @@ export function useStudioSwal() {
   }
 
   const alert = (title: string, text?: string, icon: 'success' | 'error' | 'warning' | 'info' = 'info') => {
-    const colors = themeColors(theme.value)
     void Swal.fire({
       ...notificationOptions(title, icon, text),
       background: colors.background,
@@ -137,23 +115,20 @@ export function useStudioSwal() {
   }
 
   const chooseConversionFormat = async (): Promise<'html' | 'modoTexto' | 'jsonStudio' | null> => {
-    const mode = theme.value
-    const colors = themeColors(mode)
-
     const result = await Swal.fire({
       title: 'Formato de conversão',
       html: `
         <p style="margin:0;font-size:0.9375rem;line-height:1.5;color:${colors.muted};">
           Escolha como deseja converter a imagem:
         </p>
-        ${buildFormatPickerHtml(mode)}
+        ${buildFormatPickerHtml()}
       `,
       icon: 'question',
       showCancelButton: true,
       confirmButtonText: 'Converter',
       cancelButtonText: 'Cancelar',
       confirmButtonColor: colors.confirmButtonColor,
-      cancelButtonColor: mode === 'dark' ? '#555' : '#94a3b8',
+      cancelButtonColor: '#475569',
       background: colors.background,
       color: colors.color,
       focusConfirm: false,
@@ -161,7 +136,7 @@ export function useStudioSwal() {
         popup: 'studio-swal-popup',
         htmlContainer: 'studio-swal-html'
       },
-      didOpen: () => wireFormatPicker(mode),
+      didOpen: wireFormatPicker,
       preConfirm: () => {
         const selected = document.querySelector<HTMLInputElement>(
           'input[name="studio-conversion-format"]:checked'

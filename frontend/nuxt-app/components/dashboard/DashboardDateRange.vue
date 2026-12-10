@@ -1,17 +1,7 @@
 <template>
-  <div class="inline-flex flex-wrap rounded-full border border-white/70 bg-white/45 backdrop-blur-md p-1 shadow-ds-float">
-    <button
-      v-for="option in options"
-      :key="option.value"
-      type="button"
-      class="px-3 py-1.5 text-xs font-semibold rounded-full transition-all border-0"
-      :class="
-        model === option.value
-          ? 'bg-white text-ds-text shadow-sm'
-          : 'bg-transparent text-gray-600 hover:text-ds-text'
-      "
-      @click="model = option.value"
-    >
+  <div class="period" role="group" aria-label="Período de atividade">
+    <button v-for="option in options" :key="option.value" type="button"
+      :aria-pressed="model === option.value" @click="model = option.value">
       {{ option.label }}
     </button>
   </div>
@@ -21,11 +11,16 @@
 import type { DashboardPeriod } from '~/composables/useDashboardInsights'
 
 const model = defineModel<DashboardPeriod>({ default: '30d' })
-
-const options: { value: DashboardPeriod; label: string }[] = [
+const options = [
   { value: 'hoje', label: 'Hoje' },
   { value: 'ontem', label: 'Ontem' },
-  { value: '7d', label: '7 Dias' },
-  { value: '30d', label: '30 Dias' }
-]
+  { value: '7d', label: '7 dias' },
+  { value: '30d', label: '30 dias' }
+] as const
 </script>
+
+<style scoped>
+.period { display: inline-flex; flex-wrap: wrap; gap: .15rem; padding: .2rem; border: 1px solid var(--dash-border); border-radius: .55rem; background: var(--dash-surface); }
+.period button { min-width: 44px; min-height: 44px; padding: .46rem .65rem; border: 0; border-radius: .35rem; background: transparent; color: var(--dash-muted); font-size: .78rem; }
+.period button:hover, .period button[aria-pressed="true"] { color: var(--dash-text); background: var(--dash-hover); }
+</style>

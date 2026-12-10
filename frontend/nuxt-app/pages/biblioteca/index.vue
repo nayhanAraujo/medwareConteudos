@@ -1,10 +1,12 @@
 <template>
-  <div>
+  <div class="library">
     <DsPageHeader
+      standard
       title="Biblioteca de Recursos"
       subtitle="Central de ferramentas e configurações do sistema."
       icon="bookshelf"
     />
+    <div class="library-body">
     <DsTabs v-model="activeTab" :tabs="tabs" />
     <DsEmptyState v-if="!tabs.length" icon="lock" title="Nenhum módulo disponível" />
 
@@ -83,12 +85,13 @@
         </DsModuleCard>
       </div>
     </DsPageShell>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { contentModules, contentRouteDomain, type ContentModule } from '~/utils/contentNavigation'
-definePageMeta({ layout: 'default', compactWorkspace: true })
+definePageMeta({ layout: 'default', themedContent: true })
 
 interface BibAction {
   label: string
@@ -227,3 +230,31 @@ function onAction(action: BibAction) {
   if (canOpenAction(action)) irOuMigracao(action.nuxtPath, action.flaskPath)
 }
 </script>
+
+<style scoped>
+.library { overflow-wrap: anywhere; }
+.library :deep(.rounded-3xl) { padding: .75rem; }
+.library :deep(.grid) { gap: .75rem; }
+.library :deep(button), .library :deep(a) {
+  min-width: 44px;
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+}
+@media (min-width: 1024px) {
+  .library-body { margin-inline: 1.75rem; }
+  .library :deep(.rounded-3xl) { padding: 3rem; }
+  .library :deep(.grid) { gap: 1.5rem; }
+  .library :deep(button), .library :deep(a) { min-width: revert; min-height: revert; }
+}
+</style>
+
+<style>
+.library-body .bg-white, .library-body .bg-white\/80, .library-body .bg-white\/60 { background-color: var(--color-ds-surface-elevated) !important; }
+.library-body .rounded-3xl { background: var(--color-ds-glass); border-color: var(--color-ds-glass-border); box-shadow: none; }
+.library-body .border-gray-200, .library-body .border-white\/70 { border-color: var(--color-ds-border); }
+.library-body .text-gray-600, .library-body .text-gray-400 { color: var(--color-ds-text-secondary); }
+.library-body .text-black { color: var(--color-ds-text) !important; }
+.library-body .bg-black { background-color: var(--color-ds-primary-pressed) !important; color: white; }
+.library-body .hover\:bg-gray-100:hover { background: var(--color-ds-surface); }
+</style>

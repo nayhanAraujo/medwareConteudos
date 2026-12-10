@@ -27,7 +27,7 @@ export const contentModules: ContentModule[] = [
   { type: 'impressos', title: 'Impressos', desc: 'Documentos MRD e scripts VBS.', icon: 'printer', themeName: 'slate', domain: 'conteudos', nuxtPath: '/impressos' },
   { type: 'modelos', title: 'Modelos e seções', desc: 'Modelos de modo texto e seus layouts.', icon: 'layout-text-window-reverse', themeName: 'gray', domain: 'formulas', nuxtPath: '/modelos' },
   { type: 'assistente', title: 'Assistente', desc: 'Procedimentos, scripts e modelos do banco Assistente.', icon: 'database-gear', themeName: 'dark', domain: 'assistente', nuxtPath: '/assistente' },
-  { type: 'studio', title: 'Studio', desc: 'Conversão de laudos e edição de modelos.', icon: 'magic', themeName: 'rose', domain: 'studio', nuxtPath: '/studio' }
+  { type: 'studio', title: 'Studio 2.0', desc: 'Conversão de laudos e edição de modelos.', icon: 'magic', themeName: 'rose', domain: 'studio', nuxtPath: '/studio' }
 ]
 
 export function contentRouteDomain(path: string): string | undefined {

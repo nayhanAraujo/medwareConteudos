@@ -1,72 +1,83 @@
 <script setup lang="ts">
-const { isDark, toggleTheme, initTheme } = useStudioTheme()
-
-onMounted(() => {
-  initTheme()
+const { theme, isDark, toggleTheme, initTheme } = useStudioTheme()
+const auth = useAuthStore()
+const route = useRoute()
+const menuOpen = ref(false)
+const menuButton = ref<HTMLButtonElement>()
+const links = computed(() => {
+  const converter = auth.can('studio', 'converter')
+  return [
+    { to: '/studio', label: 'Início', allowed: true },
+    { to: '/studio/converter', label: 'Converter', allowed: converter },
+    { to: '/studio/modelos', label: 'Modelos', allowed: auth.can('studio', 'visualizar') },
+    { to: '/studio/voz', label: 'Modo voz', allowed: auth.can('studio', 'voz') },
+    { to: '/studio/editor', label: 'Editor HTML', allowed: converter },
+    { to: '/studio/laudos-flex', label: 'Laudos Flex', allowed: converter },
+  ].filter(link => link.allowed)
 })
+
+useHead({ htmlAttrs: { 'data-studio-theme': theme } })
+onMounted(initTheme)
+watch(() => route.fullPath, () => { menuOpen.value = false })
+
+function dismissMenu() {
+  if (!menuOpen.value) return
+  menuOpen.value = false
+  menuButton.value?.focus()
+}
 </script>
 
 <template>
-  <div class="studio-shell min-h-screen bg-ds-page antialiased" data-theme="dark">
-    <nav class="studio-nav">
-      <div class="mx-auto flex max-w-7xl items-center justify-between px-4 py-3 sm:px-6">
-        <NuxtLink to="/studio" class="flex items-center gap-2 font-semibold text-ds-text">
-          <i class="bi bi-file-earmark-code text-ds-primary-accent" />
-          Conversor LaudosUX
+  <div class="studio-shell min-h-screen bg-ds-page font-sans antialiased" :data-theme="theme">
+    <a href="#studio-main" class="studio-skip">Ir para o conteúdo</a>
+    <header class="studio-nav" @keydown.esc="dismissMenu">
+      <div class="studio-nav-row">
+        <NuxtLink to="/studio" class="studio-nav-brand">
+          <i class="bi bi-file-earmark-code text-ds-primary-accent" aria-hidden="true" />
+          Studio 2.0
         </NuxtLink>
-        <div class="flex items-center gap-4 text-sm">
-          <NuxtLink to="/studio" class="text-ds-text-secondary hover:text-ds-primary-accent">Início</NuxtLink>
-          <NuxtLink to="/studio/converter" class="text-ds-text-secondary hover:text-ds-primary-accent">Converter</NuxtLink>
-          <NuxtLink to="/studio/modelos" class="text-ds-text-secondary hover:text-ds-primary-accent">Modelos</NuxtLink>
-          <NuxtLink to="/studio/voz" class="text-ds-text-secondary hover:text-ds-primary-accent">Modo voz</NuxtLink>
-          <NuxtLink to="/studio/editor" class="text-ds-text-secondary hover:text-ds-primary-accent">Editor</NuxtLink>
-          <button
-            type="button"
-            class="inline-flex h-9 w-9 items-center justify-center rounded-ds-btn border bg-ds-surface-elevated text-ds-text-secondary transition-colors hover:border-ds-primary-accent hover:text-ds-primary-accent"
-            :aria-label="isDark ? 'Ativar tema claro' : 'Ativar tema escuro'"
-            :title="isDark ? 'Tema claro' : 'Tema escuro'"
-            @click="toggleTheme"
-          >
-            <i :class="isDark ? 'bi bi-sun' : 'bi bi-moon'" class="text-base" />
-          </button>
-          <NuxtLink
-            to="/"
-            class="inline-flex h-9 w-9 items-center justify-center rounded-ds-btn border border-transparent bg-ds-surface-elevated transition-colors hover:border-ds-primary-accent"
-            title="Voltar ao sistema de conteúdos"
-            aria-label="Voltar ao sistema de conteúdos"
-          >
-            <svg viewBox="0 0 64 64" class="h-7 w-7" aria-hidden="true">
-              <defs>
-                <linearGradient id="mdw-studio-logo-bg" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
-                  <stop stop-color="#60a5fa" />
-                  <stop offset="0.55" stop-color="#2563eb" />
-                  <stop offset="1" stop-color="#7c3aed" />
-                </linearGradient>
-                <linearGradient id="mdw-studio-logo-shine" x1="16" y1="6" x2="48" y2="32" gradientUnits="userSpaceOnUse">
-                  <stop stop-color="#ffffff" stop-opacity="0.55" />
-                  <stop offset="1" stop-color="#ffffff" stop-opacity="0" />
-                </linearGradient>
-              </defs>
-              <rect x="4" y="6" width="56" height="52" rx="16" fill="url(#mdw-studio-logo-bg)" />
-              <rect x="4" y="6" width="56" height="52" rx="16" fill="url(#mdw-studio-logo-shine)" />
-              <rect x="5.5" y="7.5" width="53" height="49" rx="14.5" fill="none" stroke="white" stroke-opacity="0.45" />
-              <text
-                x="32"
-                y="38"
-                text-anchor="middle"
-                fill="white"
-                font-family="Manrope, Inter, sans-serif"
-                font-size="15"
-                font-weight="700"
-                letter-spacing="0.5"
-              >MDW</text>
-            </svg>
+        <button ref="menuButton" type="button" class="studio-nav-control studio-menu-toggle"
+          :aria-expanded="menuOpen" aria-controls="studio-navigation" @click="menuOpen = !menuOpen">
+          <i class="bi bi-list" aria-hidden="true" /> Menu
+        </button>
+        <nav id="studio-navigation" class="studio-navigation" :class="{ 'is-open': menuOpen }" aria-label="Navegação do Studio">
+          <NuxtLink v-for="link in links" :key="link.to" :to="link.to" class="studio-nav-link"
+            active-class="" exact-active-class="is-current">
+            {{ link.label }}
           </NuxtLink>
-        </div>
+        </nav>
+        <button type="button" class="studio-nav-control studio-icon-control"
+          :aria-label="isDark ? 'Ativar tema claro' : 'Ativar tema escuro'"
+          :title="isDark ? 'Modo claro' : 'Modo escuro'" @click="toggleTheme">
+          <i :class="isDark ? 'bi bi-sun' : 'bi bi-moon-stars'" aria-hidden="true" />
+        </button>
+        <NuxtLink to="/" class="studio-nav-control studio-icon-control" title="Voltar ao sistema de conteúdos"
+          aria-label="Voltar ao sistema de conteúdos">
+          <i class="bi bi-house-door" aria-hidden="true" />
+        </NuxtLink>
       </div>
-    </nav>
-    <main>
+    </header>
+    <main id="studio-main" class="min-w-0" tabindex="-1">
       <slot />
     </main>
   </div>
 </template>
+
+<style scoped>
+.studio-nav-row { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; max-width: 100rem; margin-inline: auto; padding: .5rem 1rem; }
+.studio-nav-brand { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; margin-inline-end: auto; padding-inline: .2rem; color: var(--color-ds-text); font-family: var(--font-manrope); font-weight: 600; text-decoration: none; }
+.studio-nav-control, .studio-nav-link { display: inline-flex; align-items: center; justify-content: center; gap: .35rem; min-height: 44px; min-width: 44px; padding: .45rem .7rem; border: 1px solid var(--color-ds-border); border-radius: var(--radius-ds-btn); background: var(--color-ds-surface-elevated); color: var(--color-ds-text); text-decoration: none; font-size: .875rem; font-weight: 500; }
+.studio-icon-control { padding-inline: .45rem; font-size: 1rem; }
+.studio-navigation { display: none; order: 1; flex: 1 0 100%; gap: .25rem; }
+.studio-navigation.is-open { display: grid; }
+.studio-nav-link { justify-content: flex-start; border-color: transparent; background: transparent; color: var(--color-ds-text-secondary); }
+.studio-nav-link.is-current { border-color: var(--color-ds-border); background: var(--color-ds-primary-light); color: var(--color-ds-primary-accent); }
+.studio-nav-control:hover, .studio-nav-link:hover { border-color: var(--color-ds-border); background: var(--color-ds-surface-secondary); color: var(--color-ds-text); }
+.studio-skip { position: fixed; z-index: 100; inset: .5rem auto auto .5rem; translate: 0 -200%; background: var(--color-ds-surface-elevated); color: var(--color-ds-primary-accent); padding: .65rem; border-radius: var(--radius-ds-btn); }
+.studio-skip:focus { translate: none; }
+@media (min-width: 851px) {
+  .studio-nav-row { gap: .5rem; padding-inline: 1.25rem; }
+  .studio-menu-toggle { display: none; }
+  .studio-navigation, .studio-navigation.is-open { display: flex; flex: 0 1 auto; order: 0; flex-wrap: wrap; }
+}
+</style>

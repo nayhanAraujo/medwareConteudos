@@ -1,45 +1,26 @@
 <template>
-  <article
-    class="rounded-2xl border bg-white/45 backdrop-blur-xl p-6 transition-transform duration-200 hover:-translate-y-0.5"
-    :class="[accent.border, accent.glow]"
-  >
-    <div class="flex items-start justify-between gap-3">
-      <p class="text-sm text-gray-600 mb-0">{{ label }}</p>
-      <span
-        class="h-10 w-10 rounded-xl flex items-center justify-center shadow-inner ring-1 ring-white/70"
-        :class="accent.iconBg"
-      >
-        <i :class="`bi bi-${icon} text-lg ${accent.iconColor}`" />
-      </span>
+  <article class="dash-panel metric" :style="{ '--metric-color': `var(${color})` }">
+    <div class="metric-heading">
+      <h3>{{ label }}</h3>
+      <i :class="`bi bi-${icon}`" aria-hidden="true" />
     </div>
-    <div class="mt-3 flex items-end gap-2">
-      <p class="mb-0 text-3xl font-semibold font-manrope text-ds-text leading-none">
-        {{ loading ? '—' : value.toLocaleString('pt-BR') }}
-      </p>
-      <span
-        v-if="!loading"
-        class="text-xs font-semibold mb-0.5"
-        :class="variation >= 0 ? 'text-emerald-600' : 'text-rose-600'"
-      >
-        {{ variation >= 0 ? '+' : '' }}{{ variation }}%
-      </span>
-    </div>
-    <div class="mt-4">
-      <DashboardSparkline :values="series" :color="accent.spark" />
-    </div>
+    <p :class="{ unavailable: value == null }">
+      {{ loading ? '—' : value == null ? 'Indisponível' : dashboardNumber.format(value) }}
+    </p>
   </article>
 </template>
 
 <script setup lang="ts">
-import type { DashboardAccent } from '~/composables/useDashboardInsights'
+import { dashboardNumber } from '~/composables/useDashboardInsights'
 
-defineProps<{
-  label: string
-  value: number
-  icon: string
-  accent: DashboardAccent
-  series: number[]
-  variation: number
-  loading?: boolean
-}>()
+defineProps<{ label: string; icon: string; color: string; value: number | null; loading: boolean }>()
 </script>
+
+<style scoped>
+.metric { min-width: 0; padding: .8rem 1rem .9rem; border-top-color: color-mix(in srgb, var(--metric-color) 50%, var(--dash-border)); }
+.metric-heading { display: flex; justify-content: space-between; align-items: center; gap: .45rem; min-height: 2.25rem; }
+.metric h3 { margin: 0; color: var(--dash-muted); font-size: .8rem; font-weight: 600; overflow-wrap: anywhere; }
+.metric i { display: grid; place-items: center; width: 1.85rem; height: 1.85rem; flex: none; border-radius: .5rem; color: var(--metric-color); background: color-mix(in srgb, var(--metric-color) 13%, transparent); }
+.metric p { margin: .35rem 0 0; font-size: 1.65rem; line-height: 1; font-weight: 700; font-variant-numeric: tabular-nums; }
+.metric p.unavailable { font-size: .83rem; line-height: 1.95rem; color: var(--dash-muted); }
+</style>

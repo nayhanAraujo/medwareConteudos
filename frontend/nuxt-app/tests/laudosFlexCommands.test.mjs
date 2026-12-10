@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { decodeFlex, encodeFlex, readFlex } from '../utils/laudosFlex.ts'
 import { FlexCommandChoice, prepareFlexCommands } from '../utils/laudosFlexCommands.ts'
+import { filterFlexCommandGuide, flexCommandGuide } from '../utils/laudosFlexCommandGuide.ts'
+import { flexOptionalDecimalsInstruction } from '../utils/laudosFlexDecimalFormats.ts'
+import { isFlexSignatureInstruction } from '../utils/laudosFlexSignature.ts'
 import { readFlexVisual, writeFlexVisual } from '../utils/laudosFlexVisual.ts'
 
 const lines = [
@@ -15,6 +18,21 @@ const text = lines.join('\r\n')
 const bytes = encodeFlex(text)
 const [guide] = readFlexVisual(bytes)
 const selected = new Set([guide.objects[0].id, guide.objects[1].id])
+
+test('os exemplos consultáveis são aceitos pelos comandos do Laudos Flex', () => {
+  const scenario = { ...guide, objects: [{ ...guide.objects[0], variable: 'VR_AO' }, { ...guide.objects[1], title: 'Data' }] }
+  const selection = new Set([scenario.objects[0].id])
+  for (const group of flexCommandGuide) {
+    for (const { instruction } of group.examples) {
+      if (group.title === 'Formatar medidas') assert.ok(flexOptionalDecimalsInstruction(instruction), instruction)
+      else if (group.title === 'Texto de impressão') assert.ok(isFlexSignatureInstruction(instruction), instruction)
+      else assert.equal(prepareFlexCommands(instruction, scenario, selection, [], -1).summaries.length, 1, instruction)
+    }
+  }
+  assert.ok(filterFlexCommandGuide('texto impressao').some(group => group.title === 'Texto de impressão'))
+  assert.equal(filterFlexCommandGuide('  ITALICO  ')[0].examples[0].title, 'Ativar ou desativar itálico')
+  assert.deepEqual(filterFlexCommandGuide('termo inexistente'), [])
+})
 
 test('prepara grupo e várias ações sem alterar os campos de entrada', () => {
   const prepared = prepareFlexCommands(

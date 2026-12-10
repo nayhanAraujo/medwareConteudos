@@ -1,14 +1,14 @@
 <template>
-  <header class="mb-6">
-    <div class="flex flex-wrap justify-between items-center gap-3">
-      <div>
+  <header class="mb-6" :class="{ 'standard-header': standard }">
+    <div class="page-header-row flex flex-wrap justify-between items-center gap-3">
+      <div class="page-header-heading">
         <h1 class="text-2xl font-semibold font-manrope text-ds-text mb-1 flex items-center gap-2">
-          <i v-if="icon" :class="`bi bi-${icon} text-blue-600`" />
-          {{ title }}
+          <i v-if="icon" :class="`bi bi-${icon} text-blue-600`" aria-hidden="true" />
+          <span>{{ title }}</span>
         </h1>
         <p v-if="subtitle" class="text-sm text-gray-600 mb-0">{{ subtitle }}</p>
       </div>
-      <div v-if="$slots.actions || showUserInfo" class="flex items-center gap-3">
+      <div v-if="$slots.actions || showUserInfo" class="page-header-actions flex items-center gap-3">
         <slot name="actions" />
         <div v-if="showUserInfo" class="flex items-center gap-3 text-right">
           <div
@@ -44,6 +44,7 @@ withDefaults(
     icon?: string
     showUserInfo?: boolean
     showClock?: boolean
+    standard?: boolean
   }>(),
   { showUserInfo: true, showClock: true }
 )
@@ -57,3 +58,24 @@ const initials = computed(() => {
   return userName.value.slice(0, 2).toUpperCase() || 'US'
 })
 </script>
+
+<style scoped>
+.standard-header { margin-bottom: .75rem; overflow-wrap: anywhere; }
+.standard-header .page-header-row { display: grid; grid-template-columns: minmax(0, 1fr); }
+.standard-header .page-header-heading { min-width: 0; align-self: start; text-align: center; }
+.standard-header .page-header-actions { justify-self: center; min-width: 0; flex-wrap: wrap; justify-content: center; }
+.standard-header h1 { font-size: 1.25rem; line-height: 1.4; align-items: baseline; justify-content: center; }
+.standard-header h1 i { flex: none; color: var(--color-ds-primary); }
+.standard-header :is(.text-gray-600, .text-gray-700) { color: var(--color-ds-text-secondary); }
+.standard-header .bg-white\/60 { background: var(--color-ds-surface); border-color: var(--color-ds-border); }
+.standard-header hr { border-color: var(--color-ds-border); }
+@media (min-width: 768px) {
+  .standard-header { margin-bottom: 1.5rem; }
+  .standard-header h1 { font-size: 1.5rem; }
+}
+@media (min-width: 1280px) {
+  .standard-header .page-header-row { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr); }
+  .standard-header .page-header-heading { grid-column: 2; }
+  .standard-header .page-header-actions { grid-column: 3; justify-self: end; }
+}
+</style>

@@ -19,7 +19,7 @@ export interface PermissionUserItem {
 }
 
 export const permissionModules: PermissionModuleConfig[] = [
-  { domain: 'studio', title: 'Studio', icon: 'bi-magic', actions: ['visualizar', 'converter', 'voz'] },
+  { domain: 'studio', title: 'Studio 2.0', icon: 'bi-magic', actions: ['visualizar', 'converter', 'voz'] },
   { domain: 'orcamentos', title: 'Central de Orçamentos', icon: 'bi-receipt', actions: ['visualizar', 'elaborar', 'usar_ia', 'aprovar', 'registrar_marcos', 'configurar_precos', 'configurar_clientes', 'configurar_regras', 'importar_email', 'confirmar_email', 'enviar_email_confirmado', 'consultar_clientes_admin', 'importar_cliente_admin'] },
   { domain: 'biblioteca', title: 'Biblioteca', icon: 'bi-folder2-open', actions: ['visualizar'] },
   { domain: 'aprovacao-conteudo', title: 'Aprovação de Conteúdo', icon: 'bi-file-earmark-check', actions: ['visualizar', 'aprovar'] },

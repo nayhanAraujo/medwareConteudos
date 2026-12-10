@@ -1,25 +1,12 @@
 <template>
-  <section class="rounded-2xl border border-white/70 bg-white/45 backdrop-blur-xl p-6 shadow-ds-float h-full">
-    <div class="flex items-start justify-between gap-3 mb-4">
-      <div>
-        <h2 class="text-lg font-semibold font-manrope text-ds-text mb-1">Painel de Atividade Recente</h2>
-        <p class="text-xs text-gray-500 mb-0">Últimas ações registradas no sistema</p>
-      </div>
-      <span class="h-10 w-10 rounded-xl bg-violet-500/15 text-violet-600 flex items-center justify-center ring-1 ring-white/70">
-        <i class="bi bi-activity" />
-      </span>
-    </div>
-    <ul class="m-0 p-0 list-none space-y-3 max-h-64 overflow-y-auto">
-      <li
-        v-for="(item, index) in items"
-        :key="`${item.time}-${index}`"
-        class="flex items-start gap-3 rounded-xl border border-white/60 bg-white/40 px-3 py-2.5"
-      >
-        <span class="mt-0.5 h-8 w-8 rounded-lg bg-white/70 text-indigo-600 flex items-center justify-center shrink-0">
-          <i :class="`bi bi-${item.icon || 'lightning-charge'}`" />
-        </span>
-        <div class="min-w-0">
-          <p class="mb-0 text-sm text-ds-text leading-snug">{{ item.message }}</p>
+  <section class="dash-panel dash-chart-panel">
+    <h3 class="dash-chart-title">Atividades recentes</h3>
+    <ul class="feed" aria-label="Registros recentes" tabindex="0">
+      <li v-for="(item, index) in items" :key="index">
+        <i :class="`bi bi-${types[item.kind].icon}`" :style="{ color: `var(${types[item.kind].color})` }" aria-hidden="true" />
+        <div>
+          <p><strong>{{ item.user }}</strong> {{ item.action }} · {{ item.entity }}</p>
+          <time :datetime="item.at">{{ displayDate(item.at) }}</time>
         </div>
       </li>
     </ul>
@@ -27,9 +14,25 @@
 </template>
 
 <script setup lang="ts">
-import type { DashboardActivityItem } from '~/composables/useDashboardInsights'
+import { activityTypes, type DashboardActivityItem } from '~/composables/useDashboardInsights'
 
-defineProps<{
-  items: DashboardActivityItem[]
-}>()
+defineProps<{ items: DashboardActivityItem[] }>()
+const types = {
+  versoesScripts: activityTypes[0],
+  alteracoesScripts: activityTypes[1],
+  alteracoesPaineis: activityTypes[2]
+}
+
+function displayDate(value: string) {
+  // The API returns Firebird wall-clock time. Keep it aligned with the chosen calendar period.
+  const [date, time] = value.split('T')
+  return `${date.split('-').reverse().join('/')} às ${time.slice(0, 8)}`
+}
 </script>
+
+<style scoped>
+.feed { list-style: none; margin: .55rem 0 0; padding: 0 .4rem 0 0; max-height: 16rem; overflow-y: auto; scrollbar-color: var(--dash-scroll) var(--dash-surface); scrollbar-gutter: stable; }
+.feed li { display: flex; align-items: baseline; gap: .6rem; padding: .6rem .1rem; border-top: 1px solid var(--dash-border); font-size: .8rem; overflow-wrap: anywhere; }
+.feed p { margin: 0; line-height: 1.4; }
+.feed time { display: block; margin-top: .2rem; font-size: .72rem; color: var(--dash-muted); }
+</style>

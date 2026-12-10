@@ -2,6 +2,7 @@
 import { flexCopyVariable, type FlexFont, type FlexGuide, type FlexObject } from '~/utils/laudosFlexVisual'
 import { flexPreviewText } from '~/utils/laudosFlexPreview'
 import { prepareFlexCommands } from '~/utils/laudosFlexCommands'
+import { flexOptionalDecimalsInstruction, type prepareFlexOptionalDecimals } from '~/utils/laudosFlexDecimalFormats'
 import { isFlexSignatureInstruction, prepareFlexSignature } from '~/utils/laudosFlexSignature'
 import { flexIntersectingFields, flexMaxTwips as maxTwips, flexSelectionRect, flexTwipsPerPixel as twips,
   moveFlexFields, type FlexPoint } from '~/utils/laudosFlexGeometry'
@@ -12,15 +13,22 @@ const props = defineProps<{
   disabled: boolean
   active?: boolean
   validateAddition: (next: FlexGuide[]) => void
+  optionalDecimals: ReadonlySet<number>
+  prepareDecimals: (target: Parameters<typeof prepareFlexOptionalDecimals>[2], selection: ReadonlySet<number>,
+    choices: ReadonlyMap<string, number>) => ReturnType<typeof prepareFlexOptionalDecimals>
   print?: string | null
   signatureFunctionCount?: number
   validatePrint?: (print: string) => void
   loadRules?: () => Promise<import('~/composables/useLaudosFlexRules').LaudosFlexRule[]>
 }>()
-const emit = defineEmits<{ 'update:guides': [FlexGuide[]], 'update:print': [string] }>()
+const emit = defineEmits<{
+  'update:guides': [FlexGuide[]], 'update:print': [string], 'update:optional-decimals': [ReadonlySet<number>]
+}>()
 const guideId = ref(props.guides[0]?.id)
 const selection = shallowRef(new Set<number>())
-type HistoryEntry = { kind: 'guides', before: FlexGuide[], after: FlexGuide[] } | { kind: 'print', before: string, after: string }
+type HistoryEntry = { kind: 'guides', before: FlexGuide[], after: FlexGuide[] }
+  | { kind: 'print', before: string, after: string }
+  | { kind: 'decimals', before: ReadonlySet<number>, after: ReadonlySet<number> }
 const previous = shallowRef<HistoryEntry[]>([])
 const future = shallowRef<HistoryEntry[]>([])
 const objectTypes = { LB: 'Rótulo', TX: 'Texto', TG: 'Texto multilinha', CHK: 'Caixa de seleção' }
@@ -29,6 +37,7 @@ const newTitle = ref('')
 const newVariable = ref('')
 const addOpen = ref(false)
 const voiceOpen = ref(false)
+const voiceSteps = ref<{ openGuide: () => void }>()
 const addTitle = ref<HTMLInputElement>()
 const dimensions = [
   { key: 'x', label: 'Posição X', min: 0 },
@@ -169,13 +178,21 @@ function stepHistory(direction: 'undo' | 'redo') {
     copyMessage.value = 'O texto de impressão mudou depois desta ação. Confira o texto antes de restaurar a assinatura.'
     return
   }
-  destination.value = [...destination.value, entry]
-  source.value = source.value.slice(0, -1)
-  const next = direction === 'undo' ? entry.before : entry.after
-  if (typeof next === 'string') {
-    emit('update:print', next)
+  if (entry.kind === 'decimals' && props.optionalDecimals !== (direction === 'undo' ? entry.after : entry.before)) {
+    copyMessage.value = 'A formatação das medidas mudou depois desta ação.'
     return
   }
+  destination.value = [...destination.value, entry]
+  source.value = source.value.slice(0, -1)
+  if (entry.kind === 'print') {
+    emit('update:print', direction === 'undo' ? entry.before : entry.after)
+    return
+  }
+  if (entry.kind === 'decimals') {
+    emit('update:optional-decimals', direction === 'undo' ? entry.before : entry.after)
+    return
+  }
+  const next = direction === 'undo' ? entry.before : entry.after
   selection.value = new Set(next.find(item => item.id === guideId.value)?.objects
     .filter(item => selection.value.has(item.id)).map(item => item.id))
   emit('update:guides', next)
@@ -432,7 +449,37 @@ function insertObject(item: FlexObject) {
   return true
 }
 
+async function openCommandGuide() {
+  voiceOpen.value = true
+  await nextTick()
+  voiceSteps.value?.openGuide()
+}
+
 async function prepareInstruction(instruction: string, choices: ReadonlyMap<string, number>) {
+  const target = flexOptionalDecimalsInstruction(instruction)
+  if (target) {
+    if (props.disabled || drag.value) throw new Error('Aguarde o editor ficar disponível antes de conferir.')
+    const baseline = props.optionalDecimals
+    const baselineGuides = props.guides
+    const baselineSelection = selection.value
+    const prepared = props.prepareDecimals(target, baselineSelection, choices)
+    return {
+      summaries: [
+        `Remover zeros finais · ${prepared.count} formato(s) de medida.`,
+        'As casas decimais significativas continuam visíveis, com a mesma precisão máxima.',
+      ],
+      comparison: prepared.comparison,
+      apply() {
+        if (props.disabled || drag.value || props.optionalDecimals !== baseline || props.guides !== baselineGuides
+          || (target.kind === 'selected' && baselineSelection !== selection.value)) {
+          throw new Error('O modelo ou a seleção mudou. Confira a instrução novamente.')
+        }
+        previous.value = [...previous.value, { kind: 'decimals', before: baseline, after: prepared.next }]
+        future.value = []
+        emit('update:optional-decimals', prepared.next)
+      }
+    }
+  }
   if (isFlexSignatureInstruction(instruction)) {
     const original = props.print
     if (props.disabled || !props.loadRules || !props.validatePrint) throw new Error('A edição da assinatura está indisponível.')
@@ -487,8 +534,9 @@ async function prepareInstruction(instruction: string, choices: ReadonlyMap<stri
   <section aria-label="Editor de formulário" @keydown="shortcuts">
     <StudioDsCard v-if="!guides.length">
       <p>Este modelo não contém guias de formulário reconhecidas.</p>
-      <StudioLaudosFlexVoiceSteps v-if="print != null && active !== false" class="mt-3"
-        guide-name="Texto de impressão" :selection-size="0" :disabled="disabled" :prepare="prepareInstruction" />
+      <StudioLaudosFlexVoiceSteps v-if="active !== false" class="mt-3"
+        :guide-name="print != null ? 'Texto de impressão' : 'Modelo'" :selection-size="0"
+        :has-guide="false" :has-print="print != null" :disabled="disabled" :prepare="prepareInstruction" />
       <div v-if="previous.length || future.length" class="mt-3 flex gap-2">
         <StudioDsButton variant="secondary" :disabled="disabled || !previous.length" @click="stepHistory('undo')">Desfazer</StudioDsButton>
         <StudioDsButton variant="secondary" :disabled="disabled || !future.length" @click="stepHistory('redo')">Refazer</StudioDsButton>
@@ -523,6 +571,8 @@ async function prepareInstruction(instruction: string, choices: ReadonlyMap<stri
           :aria-expanded="addOpen" aria-controls="flex-add-field" @click="toggleAdd">Adicionar campo</StudioDsButton>
         <StudioDsButton variant="secondary" icon="bi-mic" :disabled="disabled"
           :aria-expanded="voiceOpen" @click="voiceOpen = !voiceOpen">Editar por voz ou texto</StudioDsButton>
+        <StudioDsButton v-if="!voiceOpen" variant="secondary" icon="bi-question-circle" aria-haspopup="dialog"
+          @click="openCommandGuide">Comandos disponíveis</StudioDsButton>
         <p class="field-hint">Arraste no fundo da guia ou use Ctrl + clique para selecionar vários campos.</p>
         <p v-if="selected?.hasFunction" class="text-sm">A cópia está indisponível para campos com função própria.</p>
         <p role="status" class="text-sm">{{ copyMessage }}</p>
@@ -541,8 +591,9 @@ async function prepareInstruction(instruction: string, choices: ReadonlyMap<stri
         </div>
         <p v-if="addError" role="alert" class="text-ds-danger">{{ addError }}</p>
       </form>
-      <StudioLaudosFlexVoiceSteps v-if="voiceOpen && guide && active !== false" class="mb-3"
+      <StudioLaudosFlexVoiceSteps v-if="voiceOpen && guide && active !== false" ref="voiceSteps" class="mb-3"
         :guide-name="displayGuide(guide.title)" :selection-size="selection.size"
+        :has-guide="true" :has-print="print != null"
         :disabled="disabled || !!drag" :prepare="prepareInstruction" />
       <div class="visual-layout" :class="{ 'with-inspector': inspectorOpen }">
         <div class="min-w-0">
@@ -553,6 +604,7 @@ async function prepareInstruction(instruction: string, choices: ReadonlyMap<stri
               @pointercancel="finishDrag" @lostpointercapture="finishDrag">
               <div v-for="item in visualObjects" :key="item.id" :data-field-id="item.id" class="canvas-item"
                 :class="{ 'is-selected': highlighted.has(item.id), 'is-editable': item.editable, 'is-label': item.type === 'LB', 'is-checkbox': item.type === 'CHK',
+                  'is-empty-label': item.type === 'LB' && !previewTexts.get(item.id)?.trim(),
                   'is-short-text': item.type === 'TX', 'is-long-text': item.type === 'TG' }"
                 :style="{ left: item.x / twips + 'px', top: item.y / twips + 'px', width: Math.max(1, (checkboxWidths.get(item.id) ?? item.width) / twips) + 'px', height: Math.max(1, item.height / twips) + 'px', '--model-width': item.width / twips + 'px' }">
                 <button type="button" class="canvas-field" :class="{ 'is-multiline': item.type === 'TG' }"
@@ -560,7 +612,7 @@ async function prepareInstruction(instruction: string, choices: ReadonlyMap<stri
                   :disabled="disabled" @click="clickField($event, item)" @dblclick="openClickEvent(item)" @pointerdown="startDrag($event, item, 'move')">
                   <span v-if="item.type === 'CHK'" class="checkbox-preview" aria-hidden="true" />
                   <span class="field-content">{{ item.type === 'CHK' ? item.title
-                    : item.type === 'TX' || item.type === 'TG' ? previewTexts.get(item.id)
+                    : item.type === 'TX' || item.type === 'TG' || item.type === 'LB' ? previewTexts.get(item.id)
                     : previewTexts.get(item.id) || selectionName(item) }}</span>
                 </button>
                 <span v-if="selected?.id === item.id && item.editable && drag?.mode !== 'select'" class="resize-handle" aria-hidden="true"
@@ -653,6 +705,7 @@ async function prepareInstruction(instruction: string, choices: ReadonlyMap<stri
 .canvas.gesture-active { user-select: none; }
 .canvas-item { position: absolute; z-index: 1; border: 1px solid var(--ds-divider, #a9bdcc); background-color: var(--ds-surface, Canvas); border-radius: .3rem; }
 .canvas-item.is-label { z-index: 0; border: 0; background: transparent; }
+.canvas-item.is-empty-label { box-shadow: inset 0 0 0 1px var(--ds-divider, #a9bdcc); }
 .canvas-item.is-checkbox { border: 0; background: transparent; pointer-events: none; }
 .is-checkbox .canvas-field { pointer-events: auto; width: max-content; max-width: 100%; min-width: min(100%, var(--model-width)); }
 .is-checkbox .resize-handle { pointer-events: auto; }
