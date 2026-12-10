@@ -1,4 +1,4 @@
-import { parseFragment, type DefaultTreeAdapterTypes as T } from 'parse5'
+import { parseFragment, serialize, type DefaultTreeAdapterTypes as T } from 'parse5'
 
 type Element = T.Element
 const elements = (nodes: T.ChildNode[]): Element[] => nodes.filter((node): node is Element => 'tagName' in node)
@@ -29,25 +29,35 @@ export function inspectStudioHtml(source: string) {
   const sections = all.filter(node => /^Collapse\w+/i.test(attrs(node, 'id'))).map(node => {
     const children = elements(node.childNodes)
     const title = children[0]
-    const validTitle = title && classes(title).includes('tituloSessao') && location(title)
     const id = attrs(node, 'id')
+    const titleClasses = ['tituloSessao', id, id.replace(/\d+$/, '')].map(name => name.toLowerCase())
+    const validTitle = title && classes(title).some(name => titleClasses.includes(name.toLowerCase())) && location(title)
     const located = location(node)
     const nested = children.some(child => walk(child).some(inner => /^Collapse/i.test(attrs(inner, 'id'))))
-    const editable = Boolean(node.tagName === 'div' && located && validTitle && !nested &&
-      ids.get(id.toLowerCase()) === 1 && node.parentNode && 'tagName' in node.parentNode && location(node.parentNode))
+    const blocked = !validTitle ? 'O bloco não tem um título de seção reconhecido.' :
+      nested ? 'O bloco tem seções aninhadas.' : ids.get(id.toLowerCase()) !== 1 ? 'O ID da seção está repetido.' :
+      node.tagName !== 'div' || !located || !node.parentNode || !('tagName' in node.parentNode) || !location(node.parentNode) ?
+        'Os limites da seção não puderam ser confirmados na fonte.' : ''
+    const editable = !blocked
     const fields = children.slice(validTitle ? 1 : 0).flatMap(row => {
       const members = walk(row)
       const controls = members.filter(control)
       return controls.map(element => {
         const id = attrs(element, 'id')
         const label = members.find(item => attrs(item, 'for') === id && !attrs(item, 'id'))
-        return { id, name: label ? plainText(label).trim() || id : id, row, element,
-          editable: editable && row !== element && controls.length === 1 && Boolean(location(row)) && ids.get(id.toLowerCase()) === 1 }
+        const unit = members.find(item => attrs(item, 'for') === id && classes(item).includes('unidadeMedida'))
+        const reason = blocked || (controls.length !== 1 ? 'A linha contém mais de um controle VR_.' :
+          ids.get(id.toLowerCase()) !== 1 ? 'O ID da medida está repetido.' :
+          row === element || !location(row) || !location(element) ? 'Os limites da linha ou do controle não puderam ser confirmados na fonte.' : '')
+        return { id, name: label ? plainText(label).replace(/\s+/g, ' ').trim() || id : id, row, element,
+          unit: unit ? plainText(unit).trim() : '', inputType: attrs(element, 'type') || element.tagName,
+          readOnly: element.attrs.some(attribute => ['readonly', 'disabled'].includes(attribute.name)),
+          editable: !reason, reason }
       })
     })
     const titleText = title && elements(title.childNodes).filter(child => classes(child).includes('tituloSessaoTexto'))
     const labelNode = titleText?.length === 1 ? titleText[0] : title
-    return { id, name: validTitle && labelNode ? plainText(labelNode).trim() || id : id, node, title: labelNode, editable, fields }
+    return { id, name: validTitle && labelNode ? plainText(labelNode).replace(/\s+/g, ' ').trim() || id : id, node, title: labelNode, editable, reason: blocked, fields }
   })
   const represented = new Set(sections.flatMap(section => section.fields.map(field => field.element)))
   return { sections, unclassified: all.filter(node => control(node) && !represented.has(node)).map(node => attrs(node, 'id')),
@@ -67,9 +77,9 @@ export type HtmlOperation =
 
 export type HtmlCommand = HtmlOperation & { commandId: string, baseRevision: number }
 
-function relocate(source: string, start: number, end: number, at: number) {
+function relocate(source: string, start: number, end: number, at: number, replacement?: string) {
   if (at >= start && at <= end) return source
-  const fragment = source.slice(start, end)
+  const fragment = replacement ?? source.slice(start, end)
   const remainder = source.slice(0, start) + source.slice(end)
   const index = at > end ? at - (end - start) : at
   return remainder.slice(0, index) + fragment + remainder.slice(index)
@@ -136,7 +146,23 @@ export function editStudioHtml(source: string, operation: Exclude<HtmlOperation,
       if (before && before.row.parentNode !== parent.node) throw new Error('O campo de referência pertence a outra seção.')
       const range = location(current.row)!
       const at = before ? location(before.row)!.startOffset : location(parent.node)!.endTag!.startOffset
-      return relocate(source, range.startOffset, range.endOffset, at)
+      let fragment = source.slice(range.startOffset, range.endOffset)
+      const origin = document.sections.find(group => group.node === current.row.parentNode)!
+      if (origin.id !== parent.id) {
+        const offsets = walk(current.row).flatMap(node => {
+          const attr = node.sourceCodeLocation?.attrs?.['data-parent']
+          const value = attrs(node, 'data-parent')
+          return attr && (value === origin.id || value === '#' + origin.id) ? [{ attr, value }] : []
+        }).sort((a, b) => b.attr.startOffset - a.attr.startOffset)
+        for (const { attr, value } of offsets) {
+          const start = attr.startOffset - range.startOffset
+          const end = attr.endOffset - range.startOffset
+          const updated = fragment.slice(start, end).replace(/(=\s*)(["']?)[^"']*?\2$/, (_, equals, quote) =>
+            equals + quote + (value.startsWith('#') ? '#' : '') + parent.id + quote)
+          fragment = splice(fragment, start, end, updated)
+        }
+      }
+      return relocate(source, range.startOffset, range.endOffset, at, fragment)
     }
     case 'remove-field': {
       const current = field(operation.id)
@@ -223,9 +249,103 @@ export function applyHtmlCommand(draft: HtmlDraft, command: HtmlCommand): HtmlDr
 export function resolveHtmlName<T extends {id: string, name: string}>(value: string, items: T[]) {
   const term = normalized(value)
   const byId = items.filter(item => normalized(item.id) === term)
-  const matches = byId.length ? byId : items.filter(item => normalized(item.name) === term)
+  const exact = byId.length ? byId : items.filter(item => normalized(item.name) === term)
+  const bare = term.replace(/^(?:o|a|os|as)\s+/, '')
+  const matches = exact.length || bare === term ? exact : items.filter(item =>
+    normalized(item.id) === bare || normalized(item.name) === bare)
   if (matches.length !== 1) throw new Error(matches.length
     ? `“${value}” é ambíguo. Informe o identificador exato.`
     : `“${value}” não foi encontrado. Confira o nome ou informe o identificador.`)
   return matches[0]!
+}
+
+const previewTags = new Set(('style div section article main header footer aside nav span p h1 h2 h3 h4 h5 h6 b strong i em u small br hr ' +
+  'ul ol li dl dt dd figure figcaption label input button textarea select option optgroup img a table thead tbody tfoot tr th td colgroup col ' +
+  'svg g path polygon polyline circle ellipse rect line text tspan defs use symbol clippath mask lineargradient radialgradient stop title desc').split(' '))
+const previewResources = new Set('src srcset href xlink:href action formaction ping poster background cite longdesc manifest data'.split(' '))
+
+export function studioHtmlPreview(source: string, structure: ReturnType<typeof inspectStudioHtml>, baseStyles = '') {
+  const keys = new Map<number, string>()
+  const targets: { section: string, field: string }[] = []
+  function register(node: Element, section: string, field = '') {
+    const position = node.sourceCodeLocation?.startOffset
+    if (position === undefined || keys.has(position)) return
+    keys.set(position, String(targets.push({ section, field }) - 1))
+  }
+  for (const section of structure.sections) {
+    if (structure.ids.get(section.id.toLowerCase()) !== 1) continue
+    register(section.node, section.id)
+    for (const field of section.fields) {
+      if (structure.ids.get(field.id.toLowerCase()) === 1 && section.fields.filter(item => item.row === field.row).length === 1) {
+        register(field.row, section.id, field.id)
+      }
+    }
+  }
+  const fragment = parseFragment(source, { sourceCodeLocationInfo: true })
+  function clean(parent: T.DocumentFragment | Element) {
+    parent.childNodes = parent.childNodes.filter(node => {
+      if ('value' in node) return true
+      if (!('tagName' in node) || !previewTags.has(node.tagName.toLowerCase())) return false
+      node.attrs = node.attrs.filter(attr => {
+        const name = attr.name.toLowerCase()
+        if (name.startsWith('on') || name.startsWith('data-studio-preview') || ['is', 'target', 'autofocus', 'form', 'srcdoc'].includes(name)) return false
+        return !previewResources.has(name) || node.tagName === 'use' && name === 'href' && /^#[\w:.-]+$/.test(attr.value)
+      })
+      const marker = keys.get(node.sourceCodeLocation?.startOffset ?? -1)
+      if (marker !== undefined) node.attrs.push({ name: 'data-studio-preview-key', value: marker })
+      if (classes(node).includes('collapse') && !classes(node).includes('show')) {
+        const classAttribute = node.attrs.find(attr => attr.name === 'class')!
+        classAttribute.value += ' show'
+      }
+      clean(node)
+      return true
+    })
+  }
+  clean(fragment)
+  const csp = "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
+  const styles = '[data-studio-preview-key]{cursor:pointer}[data-studio-preview-selected]{outline:2px solid #1263db!important;outline-offset:-2px}' +
+    '[data-studio-preview-key] :is(input,select,textarea,button){pointer-events:none}'
+  return { html: `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>${baseStyles}</style><style>${styles}</style></head><body>${serialize(fragment)}</body></html>`, targets }
+}
+
+export async function validateStudioHtml(source: string, validate: (source: string) => Promise<unknown>) {
+  const content = source.replace(/^\uFEFF/, '')
+  if (!content.trim()) throw new Error('O HTML está vazio. Insira código para validar.')
+  const result = await validate(content)
+  const messages = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string')
+  if (!result || typeof result !== 'object' || !('isValid' in result) || typeof result.isValid !== 'boolean' ||
+      !('errors' in result) || !messages(result.errors) || !('warnings' in result) || !messages(result.warnings) ||
+      result.isValid !== (result.errors.length === 0)) throw new Error('A API retornou um resultado de validação inválido.')
+  return { isValid: result.isValid, errors: result.errors, warnings: result.warnings }
+}
+
+export function newStudioHtmlErrors(original: readonly string[], revision: readonly string[]) {
+  const remaining = new Map<string, number>()
+  for (const message of original) remaining.set(message, (remaining.get(message) ?? 0) + 1)
+  return revision.filter(message => {
+    const count = remaining.get(message) ?? 0
+    if (count === 0) return true
+    remaining.set(message, count - 1)
+    return false
+  })
+}
+
+// A legacy copy can be downloaded only when the editor can reproduce it
+// from the original using the structural movement commands.
+export function canDownloadLegacyHtml(draft: HtmlDraft, originalErrors: string[], revisionErrors: string[]) {
+  if (!originalErrors.length || newStudioHtmlErrors(originalErrors, revisionErrors).length) return false
+  let replay: HtmlDraft = {
+    ...draft, source: draft.original, revision: 0, history: [], past: [], future: []
+  }
+  try {
+    for (const entry of draft.history) {
+      const command: HtmlCommand = JSON.parse(entry.payload)
+      if (!['move-field', 'move-section', 'undo', 'redo'].includes(command.type) ||
+          command.commandId !== entry.id || command.type !== entry.type || entry.revision !== replay.revision + 1) return false
+      replay = applyHtmlCommand(replay, command)
+    }
+    return replay.revision === draft.revision && replay.source === draft.source
+  } catch {
+    return false
+  }
 }

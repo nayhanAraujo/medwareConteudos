@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {applyHtmlCommand, editStudioHtml, inspectStudioHtml, resolveHtmlName} from '../utils/studioHtmlDraft.ts'
+import {applyHtmlCommand, editStudioHtml, inspectStudioHtml, resolveHtmlName, studioHtmlPreview, validateStudioHtml, canDownloadLegacyHtml, newStudioHtmlErrors} from '../utils/studioHtmlDraft.ts'
 
 const row = '<div><span for="VR_AO">Aorta</span><input id="VR_AO"><select id="espelho"></select></div>'
 const left = '<div id="CollapseAorta" ats="imprimir" indexImpressao="1" percent="100"><div class="tituloSessao">Aorta</div>' + row + '</div>'
@@ -58,4 +58,67 @@ test('renomeia o texto do título sem apagar o ícone, a marcação ou o BOM', (
  assert.equal(result, original.replace('&nbsp;Aorta</span>','&nbsp;Aorta &amp; raízes</span>'))
  const bytes = new TextEncoder().encode(original)
  assert.deepEqual(new TextEncoder().encode(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)),bytes)
+})
+
+test('aceita o título Collapse legado e só atualiza data-parent da seção de origem', () => {
+ const indexed = row.replace('<input id="VR_AO">','<input id="VR_AO" disabled data-parent = "#CollapseAorta">')
+   .replace('<select id="espelho">','<select id="espelho" data-parent="CollapseOutra">')
+ const legacy = html.replace('class="tituloSessao">Aorta','class="CollapseAorta">Câmaras esquerdas')
+   .replace('class="tituloSessao">Dados','class="CollapseDados">Relações').replace('id="CollapseDados"', 'id="CollapseDados2"').replace(row,indexed)
+ const view = inspectStudioHtml(legacy)
+ assert.equal(view.sections[0].fields[0].readOnly,true)
+ assert.equal(view.sections[1].name,'Relações')
+ const output = editStudioHtml(legacy,{type:'move-field',id:'VR_AO',section:'CollapseDados2'})
+ assert.equal(output,legacy.replace(indexed,'').replace('>Relações</div>','>Relações</div>'+indexed.replace('#CollapseAorta','#CollapseDados2')))
+})
+
+test('prévia mantém CSS, SVG e alvos de seleção, isolando navegação e conteúdo ativo', () => {
+ const decorated = html.replace('<style></style>','<style>.collapse{color:gray}</style>')
+   .replace('id="CollapseAorta"', 'class="collapse" id="CollapseAorta" data-studio-preview-key="99"')
+   .replace('<input id="VR_AO">', '<input id="VR_AO" oninput="executar()" src="https://site.test">')
+   .replace('<select id="espelho">','<svg viewBox="0 0 10 10"><path d="M1 1"></path></svg><a href="https://site.test">link</a><select id="espelho">')
+ const result = studioHtmlPreview(decorated,inspectStudioHtml(decorated))
+ assert.match(result.html,/default-src 'none'/)
+ assert.match(result.html,/\.collapse\{color:gray\}/)
+ assert.match(result.html,/class="collapse show"/)
+ assert.match(result.html,/<svg viewBox="0 0 10 10"><path d="M1 1">/)
+ assert.doesNotMatch(result.html,/<script|oninput=|site\.test|key="99"/)
+ assert.ok(result.targets.some(item=>item.section==='CollapseAorta' && item.field==='VR_AO'))
+ assert.ok(decorated.includes('oninput="executar()"'))
+})
+
+test('validação usa o código recebido e distingue diagnóstico, rede, vazio e retorno inválido', async () => {
+ const unsaved = '<style></style><div id="containerHtml"></div>'
+ assert.deepEqual(await validateStudioHtml(unsaved,async source=>{
+   assert.equal(source,unsaved)
+   return {isValid:false,errors:['Falta script'],warnings:['Modelo legado']}
+ }),{isValid:false,errors:['Falta script'],warnings:['Modelo legado']})
+ assert.equal((await validateStudioHtml(html,async()=>({isValid:true,errors:[],warnings:[]}))).isValid,true)
+ await assert.rejects(validateStudioHtml('  ',async()=>assert.fail('Não chama API')),/está vazio/)
+ await assert.rejects(validateStudioHtml(html,async()=>null),/resultado.*inválido/)
+ await assert.rejects(validateStudioHtml(html,async()=>{throw new Error('Falha de rede')}),/Falha de rede/)
+})
+
+test('resolve o artigo ditado sem confundir anel aórtico com o índice', () => {
+ const items = [{ id:'VR_ANELAORTICO', name:'Anel aórtico' },{ id:'VR_ANELAORTICO_INDEX',name:'Anel aórtico Indexado' }]
+ assert.equal(resolveHtmlName('o anel aortico',items).id,items[0].id)
+ assert.equal(resolveHtmlName('o anel aortico indexado',items).id,items[1].id)
+ const exact = {id:'EXACT',name:'O Anel Aórtico'}
+ assert.equal(resolveHtmlName('o anel aortico',[...items,exact]).id,exact.id)
+ assert.throws(()=>resolveHtmlName('o anel aortico',[...items,{id:'OUTRO',name:'Anel Aórtico'}]),/ambíguo/)
+})
+
+test('libera somente a cópia legada reproduzível e sem diagnósticos novos', () => {
+ const command = {type:'move-field',id:'VR_AO',section:'CollapseDados',commandId:'move',baseRevision:0}
+ const moved = applyHtmlCommand(draft,command)
+ assert.ok(canDownloadLegacyHtml(moved,['legado'],['legado']))
+ assert.ok(!canDownloadLegacyHtml(moved,['legado'],['legado','novo']))
+ assert.ok(!canDownloadLegacyHtml(moved,['legado'],['legado','legado']))
+ assert.ok(!canDownloadLegacyHtml({...moved,source:moved.source+' '},['legado'],['legado']))
+ const code = applyHtmlCommand(draft,{type:'source',source:moved.source,commandId:'source',baseRevision:0})
+ assert.ok(!canDownloadLegacyHtml(code,['legado'],['legado']))
+ const undo = applyHtmlCommand(moved,{type:'undo',commandId:'undo',baseRevision:1})
+ const redo = applyHtmlCommand(undo,{type:'redo',commandId:'redo',baseRevision:2})
+ assert.ok(canDownloadLegacyHtml(redo,['legado'],['legado']))
+ assert.deepEqual(newStudioHtmlErrors(['mesmo','mesmo'],['mesmo','outro']),['outro'])
 })

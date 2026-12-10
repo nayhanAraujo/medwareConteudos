@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { applyHtmlCommand, inspectStudioHtml, resolveHtmlName, type HtmlDraft, type HtmlOperation } from '~/utils/studioHtmlDraft'
+import { applyHtmlCommand, inspectStudioHtml, resolveHtmlName, validateStudioHtml, canDownloadLegacyHtml, newStudioHtmlErrors, type HtmlDraft, type HtmlOperation } from '~/utils/studioHtmlDraft'
 import { openHtmlDraft, persistHtmlCommand, readHtmlDraft } from '~/utils/studioHtmlDraftStorage'
 import type { ValidationResponse } from '~/types/conversion'
 import type { StudioVariable } from '~/types/studioDraft'
@@ -8,7 +8,7 @@ const props = defineProps<{ conversion: string }>()
 const auth = useAuthStore()
 const api = useApi()
 const { validateContent } = useConversionApi()
-const checkHtml = (source: string) => validateContent('html', source.replace(/^\uFEFF/, ''))
+const checkHtml = (source: string) => validateStudioHtml(source, html => validateContent('html', html))
 const { downloadHtml } = useHtmlPreview()
 const { confirm } = useStudioSwal()
 const { isSupported, isListening, transcript, start, stop, error: speechError } = useSpeechRecognition()
@@ -16,12 +16,17 @@ const canUseVoice = computed(() => auth.can('studio', 'voz'))
 const owner = computed(() => auth.user?.codusuario ?? 0)
 const draft = shallowRef<HtmlDraft>()
 const tab = ref<'visual' | 'code'>('visual')
+const inspectorVisible = ref(true)
 const code = ref('')
 const fileInput = ref<HTMLInputElement>()
 const busy = ref(false)
 const error = ref('')
 const status = ref('')
 const validation = shallowRef<ValidationResponse>()
+const validationError = ref('')
+const validating = ref(false)
+let validationRequest = 0
+const activeSource = computed(() => tab.value === 'code' ? code.value : draft.value?.source ?? '')
 const selectedSection = ref('')
 const selectedField = ref('')
 const destination = ref('')
@@ -32,17 +37,11 @@ const query = ref('')
 const measure = ref<number>()
 const proposal = shallowRef<{ operation: HtmlOperation, draftId: string, revision: number, label: string }>()
 const structure = computed(() => inspectStudioHtml(draft.value?.source ?? ''))
-const previewColumns = computed(() => {
-  const groups = new Map<unknown, typeof structure.value.sections>()
-  for (const item of structure.value.sections) {
-    const column = item.node.parentNode
-    const siblings = groups.get(column) ?? []
-    siblings.push(item)
-    groups.set(column, siblings)
-  }
-  return [...groups.values()]
-})
 const sections = computed(() => structure.value.sections.filter(item => item.editable))
+function sectionLabel(group: (typeof structure.value.sections)[number]) {
+  const sameName = structure.value.sections.filter(item => item.name === group.name)
+  return sameName.length > 1 ? `${group.name} · ${group.id}` : group.name
+}
 const section = computed(() => structure.value.sections.find(item => item.id === selectedSection.value))
 const field = computed(() => section.value?.fields.find(item => item.id === selectedField.value))
 const canReview = computed(() => !!draft.value && !busy.value && code.value === draft.value.source)
@@ -86,6 +85,12 @@ onMounted(async () => {
 onBeforeUnmount(stop)
 watch(owner, () => { stop(); accept(undefined); catalog.value = []; void refresh() })
 watch(transcript, () => { proposal.value = undefined })
+watch([tab, activeSource, draft], () => {
+  validationRequest++
+  validating.value = false
+  validation.value = undefined
+  validationError.value = ''
+}, { flush: 'sync' })
 
 async function openSource(source: string) {
   const expected = draft.value
@@ -129,28 +134,60 @@ async function submit(operation: HtmlOperation, expected = draft.value) {
     if (candidate.source.length > 2 * 1024 * 1024) throw new Error('O HTML excedeu 2 MiB.')
     if (candidate.source !== snapshot.source && !['undo', 'redo'].includes(command.type)) {
       const [before, after] = await Promise.all([checkHtml(snapshot.source), checkHtml(candidate.source)])
-      const known = [...before.errors]
-      for (const message of after.errors) {
-        const index = known.indexOf(message)
-        if (index < 0) { validation.value = after; throw new Error(message) }
-        known.splice(index, 1)
-      }
+      const regression = newStudioHtmlErrors(before.errors, after.errors)[0]
+      if (regression) { validation.value = after; throw new Error(regression) }
     }
     if (owner.value !== snapshot.owner) throw new Error('Sua sessão mudou. Abra o rascunho novamente.')
     accept(await persistHtmlCommand(snapshot.owner, snapshot.id, command))
+    if (selectedField.value) {
+      const id = selectedField.value
+      const group = structure.value.sections.find(item => item.fields.some(field => field.id === id))
+      if (group) choose(group.id, id)
+      else choose(selectedSection.value)
+    }
     status.value = 'Alteração aplicada ao rascunho.'
   })
 }
 
-async function validate(download = false) {
+async function validate() {
+  if (!draft.value || busy.value || validating.value) return
+  const request = ++validationRequest
+  const source = activeSource.value
+  validating.value = true
+  validation.value = undefined
+  validationError.value = ''
+  try {
+    const result = await checkHtml(source)
+    if (request === validationRequest) validation.value = result
+  } catch (cause) {
+    if (request === validationRequest) validationError.value =
+      cause instanceof Error ? cause.message : 'Não foi possível validar o HTML.'
+  } finally {
+    if (request === validationRequest) validating.value = false
+  }
+}
+
+async function download() {
   const current = draft.value
-  if (!current || !canReview.value) return
+  if (!current || !canReview.value || validating.value) return
   await perform(async () => {
-    const unchanged = current.source === current.original
-    if (!download || !unchanged) validation.value = await checkHtml(current.source)
-    if (download && (unchanged || validation.value?.isValid) && draft.value === current && owner.value === current.owner) {
-      downloadHtml(current.source, 'laudo-editado.html')
+    if (current.source !== current.original) {
+      const result = await checkHtml(current.source)
+      if (draft.value !== current || owner.value !== current.owner) return
+      validation.value = result
+      if (!result.isValid) {
+        const baseline = await checkHtml(current.original)
+        if (!canDownloadLegacyHtml(current, baseline.errors, result.errors)) {
+          throw new Error('Corrija os erros de validação antes de baixar a revisão editada.')
+        }
+        if (draft.value !== current || owner.value !== current.owner) return
+        const decision = await confirm('Baixar cópia do modelo legado?',
+          `A revisão mantém ${result.errors.length} diagnóstico(s) já presentes no arquivo original. A edição de posição não introduziu novos erros.`,
+          { confirm: 'Baixar cópia', cancel: 'Voltar' })
+        if (!decision.isConfirmed) return
+      }
     }
+    if (draft.value === current && owner.value === current.owner) downloadHtml(current.source, 'laudo-editado.html')
   })
 }
 
@@ -221,7 +258,7 @@ function reviewInstruction() {
       const group = identifySection(addSection[2]!)
       return review(sectionOperation(addSection[1]!, group.id), `Criar ${addSection[1]} ao lado de ${group.name}`)
     }
-    const move = /^(?:mova|mover) (?:a medida )?(.+?) para (?:a seção )?(.+)$/i.exec(phrase)
+    const move = /^(?:mova|mover) (?:a medida )?(.+?) para (?:(?:a|à)\s+)?(?:se[çc][ãa]o\s+)?(.+)$/i.exec(phrase)
     if (move) {
       const item = identifyField(move[1]!)
       const target = identifySection(move[2]!)
@@ -268,8 +305,16 @@ async function applyProposal() {
       <StudioDsButton icon="bi-folder2-open" :disabled="busy || !owner" @click="fileInput?.click()">Abrir HTML local</StudioDsButton>
       <StudioDsButton v-if="conversion && conversion !== draft?.original" variant="secondary" :disabled="busy" @click="openSource(conversion)">Abrir conversão atual</StudioDsButton>
       <StudioDsButton v-if="draft" variant="secondary" :disabled="busy" @click="refresh">Recarregar rascunho</StudioDsButton>
-      <StudioDsButton v-if="draft" variant="secondary" :disabled="!canReview" @click="validate()">Validar</StudioDsButton>
-      <StudioDsButton v-if="draft" variant="secondary" icon="bi-download" :disabled="!canReview" @click="validate(true)">Baixar HTML</StudioDsButton>
+      <StudioDsButton v-if="draft" variant="secondary" :disabled="busy" :loading="validating" @click="validate">{{ validating ? 'Validando…' : 'Validar' }}</StudioDsButton>
+      <StudioDsButton v-if="draft" variant="secondary" icon="bi-download" :disabled="!canReview || validating" @click="download">Baixar HTML</StudioDsButton>
+    </div>
+    <div class="flex flex-wrap items-baseline gap-x-3 text-sm" aria-live="polite">
+      <span v-if="validating">Validando {{ tab === 'code' ? 'o código aberto' : 'a revisão salva' }}…</span>
+      <span v-else-if="validationError" class="text-ds-danger">{{ validationError }}</span>
+      <template v-else-if="validation">
+        <span>{{ validation.isValid ? 'HTML válido' : 'HTML com erros' }} · {{ validation.errors.length }} erro(s) · {{ validation.warnings.length }} aviso(s)</span>
+        <a href="#studio-html-validation" class="underline">Ver detalhes da validação</a>
+      </template>
     </div>
     <p v-if="error" role="alert" class="text-sm text-ds-danger">{{ error }}</p>
     <p v-if="status" role="status" class="text-sm">{{ status }}</p>
@@ -287,72 +332,6 @@ async function applyProposal() {
         <StudioDsButton :disabled="busy || code === draft.source" @click="submit({ type: 'source', source: code })">Aplicar código</StudioDsButton>
       </StudioDsCard>
       <template v-else>
-        <p v-if="code !== draft.source" role="status" class="text-sm">Aplique as alterações da aba Código para editar no painel visual.</p>
-        <p v-if="!sections.length || structure.unclassified.length" class="text-sm">
-          Seções ambíguas e campos sem seção reconhecida podem ser editados na aba Código.
-        </p>
-        <div class="grid min-w-0 gap-4 lg:grid-cols-[minmax(11rem,1fr)_minmax(0,2fr)_minmax(15rem,1fr)]">
-          <StudioDsCard title="Seções e campos">
-            <ul class="space-y-2">
-              <li v-for="group in structure.sections" :key="group.id + group.node.sourceCodeLocation?.startOffset">
-                <button type="button" class="studio-html-choice font-semibold" :aria-pressed="section?.id === group.id" @click="choose(group.id)">{{ group.name }}</button>
-                <ul class="pl-3">
-                  <li v-for="(item, index) in group.fields" :key="item.id + index">
-                    <button type="button" class="studio-html-choice text-sm" :aria-pressed="field?.id === item.id" @click="choose(group.id, item.id)">{{ item.name }}</button>
-                  </li>
-                </ul>
-              </li>
-              <li v-for="(id, index) in structure.unclassified" :key="id + index" class="break-all text-sm">{{ id }} · Código</li>
-            </ul>
-          </StudioDsCard>
-          <StudioDsCard title="Prévia estática">
-            <div class="grid gap-3 sm:grid-cols-2">
-              <div v-for="(column, columnIndex) in previewColumns" :key="columnIndex" class="grid content-start gap-3">
-              <section v-for="group in column" :key="group.id + group.node.sourceCodeLocation?.startOffset" class="min-w-0 rounded-ds-sm border border-ds-border p-2">
-                <button type="button" class="studio-html-choice font-semibold" :aria-pressed="section?.id === group.id" @click="choose(group.id)">{{ group.name }}</button>
-                <button v-for="(item, index) in group.fields" :key="item.id + index" type="button" :aria-pressed="field?.id === item.id" class="studio-html-choice text-sm" @click="choose(group.id, item.id)">{{ item.name }}</button>
-              </section>
-              </div>
-            </div>
-          </StudioDsCard>
-          <StudioDsCard title="Propriedades">
-            <div v-if="section" class="grid gap-2">
-              <p class="break-all text-sm">{{ field?.id || section.id }}</p>
-              <p v-if="!section.editable || (field && !field.editable)" class="text-sm">Estrutura ambígua. Edite pela aba Código.</p>
-              <template v-else-if="field">
-                <label>Seção de destino<select v-model="destination" class="studio-html-control w-full" @change="anchor = ''">
-                  <option v-for="group in sections" :key="group.id" :value="group.id">{{ group.name }}</option>
-                </select></label>
-                <label>Posição<select v-model="anchor" class="studio-html-control w-full">
-                  <option value="">No fim da seção</option>
-                  <option v-for="item in sections.find(group => group.id === destination)?.fields.filter(item => item.editable && item.id !== field?.id)" :key="item.id" :value="item.id">Antes de {{ item.name }}</option>
-                </select></label>
-                <StudioDsButton variant="secondary" :disabled="!canReview || !destination" @click="submit({ type: 'move-field', id: field.id, section: destination, before: anchor || undefined })">Mover campo</StudioDsButton>
-                <StudioDsButton variant="danger" :disabled="!canReview" @click="review({ type: 'remove-field', id: field.id }, 'Remover ' + field.name)">Propor remoção</StudioDsButton>
-              </template>
-              <template v-else>
-                <label>Título<input v-model="title" class="studio-html-control w-full"></label>
-                <StudioDsButton variant="secondary" :disabled="!canReview || !title.trim()" @click="submit({ type: 'rename-section', id: section.id, label: title })">Renomear seção</StudioDsButton>
-                <StudioDsButton variant="secondary" :disabled="!canReview || !title.trim()" @click="submit(sectionOperation(title, section.id))">Criar seção ao lado</StudioDsButton>
-                <label>Mover antes de<select v-model="anchor" class="studio-html-control w-full">
-                  <option value="">Selecione uma seção</option>
-                  <option v-for="group in sections.filter(item => item.id !== section?.id)" :key="group.id" :value="group.id">{{ group.name }}</option>
-                </select></label>
-                <StudioDsButton variant="secondary" :disabled="!canReview || !anchor" @click="submit({ type: 'move-section', id: section.id, before: anchor })">Mover seção</StudioDsButton>
-                <StudioDsButton v-if="!catalog.length" variant="secondary" :disabled="busy" @click="loadCatalog">Abrir banco de medidas</StudioDsButton>
-                <template v-else>
-                  <label>Buscar medida<input v-model="query" class="studio-html-control w-full" @input="measure = undefined"></label>
-                  <label>Medida<select v-model="measure" class="studio-html-control w-full">
-                    <option :value="undefined">Selecione uma medida</option>
-                    <option v-for="item in matches" :key="item.codVariavel" :value="item.codVariavel">{{ item.nome }} · {{ item.sigla }}</option>
-                  </select></label>
-                  <StudioDsButton variant="secondary" :disabled="!canReview || !measure" @click="reviewAdd">Adicionar medida</StudioDsButton>
-                </template>
-              </template>
-            </div>
-            <p v-else>Selecione uma seção ou medida na prévia.</p>
-          </StudioDsCard>
-        </div>
         <StudioDsCard v-if="canUseVoice" title="Editar por voz ou texto">
           <div class="grid gap-2">
             <label>Instrução<textarea v-model="transcript" class="studio-html-control w-full" placeholder="Mova esta medida para a seção Aorta" /></label>
@@ -370,8 +349,82 @@ async function applyProposal() {
             <StudioDsButton :disabled="!canReview" @click="applyProposal">Aplicar alteração</StudioDsButton>
           </div>
         </StudioDsCard>
+        <p v-if="code !== draft.source" role="status" class="text-sm">Aplique as alterações da aba Código para editar no painel visual.</p>
+        <p v-if="!sections.length || structure.unclassified.length" class="text-sm">
+          Seções ambíguas e campos sem seção reconhecida podem ser editados na aba Código.
+        </p>
+        <div class="flex justify-end">
+          <StudioDsButton variant="secondary" icon="bi-layout-sidebar-reverse" aria-controls="studio-html-inspector"
+            :aria-expanded="inspectorVisible" @click="inspectorVisible = !inspectorVisible">
+            {{ inspectorVisible ? 'Recolher painel de edição' : 'Mostrar painel de edição' }}
+          </StudioDsButton>
+        </div>
+        <div class="grid min-w-0 items-start gap-4"
+          :class="inspectorVisible ? 'min-[1600px]:grid-cols-[minmax(0,1fr)_16rem]' : ''">
+          <StudioDsCard title="Prévia estática" class="min-w-0">
+            <StudioHtmlDraftPreview :source="draft.source" :structure="structure"
+              :section="selectedSection" :field="selectedField" @select="choose" />
+          </StudioDsCard>
+          <div v-show="inspectorVisible" id="studio-html-inspector" class="grid min-w-0 content-start gap-4">
+          <StudioDsCard>
+            <details>
+              <summary class="cursor-pointer font-semibold">Seções e campos</summary>
+            <ul class="space-y-2">
+              <li v-for="group in structure.sections" :key="group.id + group.node.sourceCodeLocation?.startOffset">
+                <button type="button" class="studio-html-choice font-semibold" :aria-pressed="section?.id === group.id" @click="choose(group.id)">{{ sectionLabel(group) }}</button>
+                <ul class="pl-3">
+                  <li v-for="(item, index) in group.fields" :key="item.id + index">
+                    <button type="button" class="studio-html-choice text-sm" :aria-pressed="field?.id === item.id" @click="choose(group.id, item.id)">{{ item.name }}</button>
+                  </li>
+                </ul>
+              </li>
+              <li v-for="(id, index) in structure.unclassified" :key="id + index" class="break-all text-sm">{{ id }} · Código</li>
+            </ul>
+            </details>
+          </StudioDsCard>
+          <StudioDsCard title="Propriedades">
+            <div v-if="section" class="grid gap-2">
+              <p class="font-semibold">{{ field?.name || section.name }}</p>
+              <p class="break-all text-sm">{{ field?.id || section.id }}</p>
+              <p v-if="field" class="text-sm">{{ field.unit || 'Sem unidade identificada' }} · {{ field.readOnly ? 'Somente leitura' : 'Preenchimento manual' }} · {{ field.inputType }}</p>
+              <p v-if="!section.editable || (field && !field.editable)" class="text-sm">{{ field?.reason || section.reason }} Edite pela aba Código.</p>
+              <template v-else-if="field">
+                <label>Seção de destino<select v-model="destination" class="studio-html-control w-full" @change="anchor = ''">
+                  <option v-for="group in sections" :key="group.id" :value="group.id">{{ sectionLabel(group) }}</option>
+                </select></label>
+                <label>Posição<select v-model="anchor" class="studio-html-control w-full">
+                  <option value="">No fim da seção</option>
+                  <option v-for="item in sections.find(group => group.id === destination)?.fields.filter(item => item.editable && item.id !== field?.id)" :key="item.id" :value="item.id">Antes de {{ item.name }}</option>
+                </select></label>
+                <StudioDsButton variant="secondary" :disabled="!canReview || !destination" @click="submit({ type: 'move-field', id: field.id, section: destination, before: anchor || undefined })">Mover campo</StudioDsButton>
+                <StudioDsButton variant="danger" :disabled="!canReview" @click="review({ type: 'remove-field', id: field.id }, 'Remover ' + field.name)">Propor remoção</StudioDsButton>
+              </template>
+              <template v-else>
+                <label>Título<input v-model="title" class="studio-html-control w-full"></label>
+                <StudioDsButton variant="secondary" :disabled="!canReview || !title.trim()" @click="submit({ type: 'rename-section', id: section.id, label: title })">Renomear seção</StudioDsButton>
+                <StudioDsButton variant="secondary" :disabled="!canReview || !title.trim()" @click="submit(sectionOperation(title, section.id))">Criar seção ao lado</StudioDsButton>
+                <label>Mover antes de<select v-model="anchor" class="studio-html-control w-full">
+                  <option value="">Selecione uma seção</option>
+                  <option v-for="group in sections.filter(item => item.id !== section?.id)" :key="group.id" :value="group.id">{{ sectionLabel(group) }}</option>
+                </select></label>
+                <StudioDsButton variant="secondary" :disabled="!canReview || !anchor" @click="submit({ type: 'move-section', id: section.id, before: anchor })">Mover seção</StudioDsButton>
+                <StudioDsButton v-if="!catalog.length" variant="secondary" :disabled="busy" @click="loadCatalog">Abrir banco de medidas</StudioDsButton>
+                <template v-else>
+                  <label>Buscar medida<input v-model="query" class="studio-html-control w-full" @input="measure = undefined"></label>
+                  <label>Medida<select v-model="measure" class="studio-html-control w-full">
+                    <option :value="undefined">Selecione uma medida</option>
+                    <option v-for="item in matches" :key="item.codVariavel" :value="item.codVariavel">{{ item.nome }} · {{ item.sigla }}</option>
+                  </select></label>
+                  <StudioDsButton variant="secondary" :disabled="!canReview || !measure" @click="reviewAdd">Adicionar medida</StudioDsButton>
+                </template>
+              </template>
+            </div>
+            <p v-else>Selecione uma seção ou medida na prévia.</p>
+          </StudioDsCard>
+        </div>
+        </div>
       </template>
-      <StudioDsCard v-if="validation" title="Validação">
+      <StudioDsCard v-if="validation" id="studio-html-validation" title="Validação">
         <StudioValidationPanel :validation="validation" format="html" />
       </StudioDsCard>
     </template>

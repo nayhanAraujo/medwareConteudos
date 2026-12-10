@@ -65,7 +65,7 @@ const handleDownload = () => {
       :subtitle="editorMode === 'txt' ? 'Edite e valide o modo texto LaudosUX' : 'Edite e valide o script LaudosUX gerado'"
       icon="bi-code-slash"
     />
-    <StudioDsPageShell>
+    <StudioDsPageShell :wide="editorMode === 'html'">
       <div class="mb-4 flex flex-wrap gap-2">
         <StudioDsButton variant="secondary" :aria-pressed="editorMode === 'html'" @click="editorMode = 'html'">HTML</StudioDsButton>
         <StudioDsButton variant="secondary" :aria-pressed="editorMode === 'txt'" @click="editorMode = 'txt'">TXT</StudioDsButton>
