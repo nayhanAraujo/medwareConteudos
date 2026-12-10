@@ -17,7 +17,7 @@ interface RecordInfo {
   id: number; type: string; start: number; propsAt: number; end?: number; endFields?: number; functionCount: number
   newline: string; fields: Map<string, Field>
 }
-const supported = new Set(['LB', 'TX', 'TG', 'CHK'])
+const supported = new Set(['LB', 'TX', 'TG', 'CHK', 'BTN'])
 const metadata = new Set(['OPC', 'FC', 'VN', 'IM'])
 const axes = ['x', 'y', 'width', 'height'] as const
 
@@ -97,7 +97,7 @@ function objectsByGuide(records: RecordInfo[]) {
         clickScript: record.type === 'BTN' ? record.fields.get('TFUNCAO')?.value.replace(/\r\n|\r/g, '\n') : undefined,
         clickEditable: record.type === 'BTN' && record.functionCount <= 1 && record.endFields !== undefined,
         x: dims[0]!, y: dims[1]!, width: dims[2]!, height: mv.length === 15 ? 150 : dims[3]!,
-        editable: (supported.has(record.type) || record.type === 'BTN') && valid
+        editable: supported.has(record.type) && valid
       })
     }
   }
@@ -240,7 +240,7 @@ export function writeFlexVisual(bytes: Uint8Array, guides: FlexGuide[]): Uint8Ar
         if (obj.copiedFrom !== undefined) {
           const source = originalObjects.get(obj.copiedFrom)
           const rec = records[obj.copiedFrom]
-          if (!source?.editable || source.hasFunction || source.type !== obj.type || rec?.end === undefined) {
+          if (!source?.editable || source.type === 'BTN' || source.hasFunction || source.type !== obj.type || rec?.end === undefined) {
             throw new Error('Esse campo não pode ser copiado.')
           }
           additions += applyChanges(text, objectChanges(rec, source, { ...obj, variable: name }), rec.start, rec.end) + gu.newline
@@ -253,6 +253,9 @@ export function writeFlexVisual(bytes: Uint8Array, guides: FlexGuide[]): Uint8Ar
         for (const [key, property] of textProperties) {
           const value = obj[property]
           if (value) lines.push(key + ':' + serializeText(obj.type, key, value, gu.newline))
+        }
+        if (obj.type === 'BTN' && obj.clickScript !== undefined) {
+          lines.push('TFUNCAO:' + framedText(obj.clickScript, gu.newline))
         }
         additions += [...lines, 'F-TP:#', '', ''].join(gu.newline)
         continue

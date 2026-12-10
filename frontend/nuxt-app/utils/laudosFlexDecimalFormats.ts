@@ -4,7 +4,7 @@ import { scanFlexRecords } from './laudosFlexRecords.ts'
 import type { FlexGuide } from './laudosFlexVisual.ts'
 
 // Script.Carregar adds these seven formats before reading ADD-FORMAT directives.
-const factoryFormats = ['', 'dd/MM/yyyy', '0.0000', '0.000', '0.00', '0.0', '0']
+export const factoryFormats = ['', 'dd/MM/yyyy', '0.0000', '0.000', '0.00', '0.0', '0']
 const fixedDecimals = /^0\.(0+)$/
 const normalize = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').trim().toUpperCase()
 

@@ -1,0 +1,29 @@
+---
+description: Convenções da rota /studio (layout, tema e componentes próprios)
+globs: frontend/nuxt-app/pages/studio/**/*.{vue,ts},frontend/nuxt-app/components/studio/**/*.{vue,ts},frontend/nuxt-app/layouts/studio.vue,frontend/nuxt-app/assets/css/studio.css,frontend/nuxt-app/composables/useStudio*.ts
+alwaysApply: false
+---
+
+# Studio (`/studio`)
+
+O Studio tem layout, tema e wrappers próprios. Preserve essa integração ao alterar telas.
+
+## Estrutura
+
+- Hub `/studio`: layout padrão (`themedContent: true`) + `DsPageHeader`
+- Demais rotas: `definePageMeta({ layout: 'studio', ... })` + `StudioDsPageHeader` / `StudioDsPageShell`
+- Tema: `useStudioTheme` + `assets/css/studio.css` (`data-studio-theme`)
+- Feedback: `useStudioSwal()` (SweetAlert2, equivalente ao `useSwal` do app)
+- Wrappers em `components/studio/`: `StudioDsButton`, `StudioDsCard`, etc. — tokens `ds-*`, não Bootstrap UI
+
+## Ao desenvolver
+
+1. Ler `docs/DESIGN_SYSTEM.md` (seção do Studio e componentes Ds)
+2. Reutilizar wrappers/componentes existentes em `components/studio/` antes de criar UI nova
+3. Preferir tokens `ds-*` e Bootstrap Icons; alvos de toque ≥ 44×44 px
+4. Manter permissões (`auth.can('studio', ...)`) e contratos de API
+5. Não migrar o Studio para a sidebar padrão sem decisão explícita — o shell próprio é intencional
+
+## Rotas
+
+`/studio`, `/studio/converter`, `/studio/modelos`, `/studio/voz`, `/studio/editor`, `/studio/laudos-flex`, `/studio/resultado/[id]`

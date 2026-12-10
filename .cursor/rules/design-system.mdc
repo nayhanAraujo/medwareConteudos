@@ -1,0 +1,44 @@
+---
+description: Design System Medware SGC — obrigatório ao criar ou alterar UI
+alwaysApply: true
+---
+
+# Design System (obrigatório)
+
+Antes de criar ou alterar qualquer interface, leia e aplique `docs/DESIGN_SYSTEM.md`.
+
+## Obrigatório
+
+- Componentes `Ds*` de `frontend/nuxt-app/components/ds/` (`DsPageHeader`, `DsPageShell`, `DsButton`, `DsInput`, etc.)
+- Páginas autenticadas no layout padrão: `DsPageHeader` + `DsPageShell`
+- Páginas públicas (login/recuperação/aprovação): `DsAuthShell`
+- Tokens: `bg-ds-page`, `text-ds-text`, `border-ds-border`, `shadow-ds`, `font-manrope`
+- Alertas JS: `useSwal()` (nunca `alert()` nativo)
+- Ícones: Bootstrap Icons (`bi bi-*`)
+- Antes de UI nova: verificar se já existe em `components/ds/`
+
+## Proibido em templates novos
+
+- Classes Bootstrap UI: `btn`, `card`, `row`, `col`, `form-control`, `alert`, `modal`, `nav-tabs`
+- Bootstrap JS: `data-bs-toggle`, modais/dropdowns Bootstrap
+- CSS page-specific sem necessidade clara (preferir tokens e componentes compartilhados)
+
+## Padrão mínimo
+
+```vue
+<template>
+  <div>
+    <DsPageHeader title="..." subtitle="..." icon="..." />
+    <DsPageShell>
+      <!-- conteúdo -->
+    </DsPageShell>
+  </div>
+</template>
+```
+
+## Referências
+
+- Guia: `docs/DESIGN_SYSTEM.md`
+- Catálogo: `frontend/nuxt-app/components/ds/README.md`
+- Tokens: `frontend/nuxt-app/tailwind.config.ts` e `assets/css/tailwind.css`
+- Exemplo hub: `frontend/nuxt-app/pages/conteudos/index.vue`

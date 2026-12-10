@@ -1,0 +1,11 @@
+---
+description: Alertas e confirmações JS devem usar SweetAlert2 via useSwal/useStudioSwal
+globs: frontend/nuxt-app/**/*.{vue,ts,js}
+alwaysApply: false
+---
+
+# Alertas (SweetAlert2)
+
+- No app padrão: `useSwal()` — nunca `window.alert` / `confirm` / `prompt`
+- No Studio: `useStudioSwal()`
+- Toasts, confirmações e avisos seguem o layout/padrão já usado no fluxo

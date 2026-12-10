@@ -123,3 +123,24 @@ test('TXT de TX fica em uma linha e TFONTE usa vírgula decimal do leitor', () =
     assert.throws(() => writeFlexVisual(output, read), /uma linha/)
   }
 })
+
+test('insere um botão nas coordenadas escolhidas e preserva o evento Click na reimportação', () => {
+  const guides = readFlexVisual(fixture)
+  const button = {
+    id: -1, type: 'BTN', title: 'Abrir ficha', variable: 'VR_ABRIRFICHA', text: 'Abrir ficha',
+    x: 735, y: 450, width: 2700, height: 360, editable: true, clickEditable: true
+  }
+  guides[0].objects.push(button)
+  const placed = writeFlexVisual(fixture, guides)
+  const placedButton = readFlexVisual(placed)[0].objects.find(item => item.variable === button.variable)
+  assert.equal(placedButton?.type, 'BTN')
+  assert.equal(placedButton?.clickEditable, true)
+  assert.deepEqual([placedButton?.x, placedButton?.y], [735, 450])
+  const body = "' Código local"
+  guides[0].objects[1] = { ...button, clickScript: body }
+  const withEvent = writeFlexVisual(fixture, guides)
+  assert.equal(readFlexVisual(withEvent)[0].objects[1].clickScript, body)
+  assert.equal(decodeFlex(withEvent).replace(/TP:BTN\r\n[\s\S]+?F-TP:#\r\n\r\n/, ''), raw)
+  guides[0].objects.pop()
+  assert.deepEqual(writeFlexVisual(fixture, guides), fixture)
+})

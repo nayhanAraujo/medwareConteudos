@@ -1,0 +1,394 @@
+<script setup lang="ts">
+import { applyHtmlCommand, inspectStudioHtml, resolveHtmlName, type HtmlDraft, type HtmlOperation } from '~/utils/studioHtmlDraft'
+import { openHtmlDraft, persistHtmlCommand, readHtmlDraft } from '~/utils/studioHtmlDraftStorage'
+import type { ValidationResponse } from '~/types/conversion'
+import type { StudioVariable } from '~/types/studioDraft'
+
+const props = defineProps<{ conversion: string }>()
+const auth = useAuthStore()
+const api = useApi()
+const { validateContent } = useConversionApi()
+const checkHtml = (source: string) => validateContent('html', source.replace(/^\uFEFF/, ''))
+const { downloadHtml } = useHtmlPreview()
+const { confirm } = useStudioSwal()
+const { isSupported, isListening, transcript, start, stop, error: speechError } = useSpeechRecognition()
+const canUseVoice = computed(() => auth.can('studio', 'voz'))
+const owner = computed(() => auth.user?.codusuario ?? 0)
+const draft = shallowRef<HtmlDraft>()
+const tab = ref<'visual' | 'code'>('visual')
+const code = ref('')
+const fileInput = ref<HTMLInputElement>()
+const busy = ref(false)
+const error = ref('')
+const status = ref('')
+const validation = shallowRef<ValidationResponse>()
+const selectedSection = ref('')
+const selectedField = ref('')
+const destination = ref('')
+const anchor = ref('')
+const title = ref('')
+const catalog = shallowRef<StudioVariable[]>([])
+const query = ref('')
+const measure = ref<number>()
+const proposal = shallowRef<{ operation: HtmlOperation, draftId: string, revision: number, label: string }>()
+const structure = computed(() => inspectStudioHtml(draft.value?.source ?? ''))
+const previewColumns = computed(() => {
+  const groups = new Map<unknown, typeof structure.value.sections>()
+  for (const item of structure.value.sections) {
+    const column = item.node.parentNode
+    const siblings = groups.get(column) ?? []
+    siblings.push(item)
+    groups.set(column, siblings)
+  }
+  return [...groups.values()]
+})
+const sections = computed(() => structure.value.sections.filter(item => item.editable))
+const section = computed(() => structure.value.sections.find(item => item.id === selectedSection.value))
+const field = computed(() => section.value?.fields.find(item => item.id === selectedField.value))
+const canReview = computed(() => !!draft.value && !busy.value && code.value === draft.value.source)
+const matches = computed(() => {
+  const search = normalize(query.value)
+  return search ? catalog.value.filter(item => normalize(item.nome + ' ' + item.sigla).includes(search)).slice(0, 30) : []
+})
+
+function normalize(value: string) { return value.normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase() }
+
+function accept(result: HtmlDraft | undefined) {
+  if (result && result.owner !== owner.value) return
+  draft.value = result
+  code.value = result?.source ?? ''
+  proposal.value = undefined
+  validation.value = undefined
+}
+
+async function perform(action: () => Promise<void>) {
+  if (busy.value) return
+  busy.value = true
+  error.value = status.value = ''
+  try { await action() }
+  catch (cause) { error.value = cause instanceof Error ? cause.message : 'Não foi possível concluir a ação.' }
+  finally { busy.value = false }
+}
+
+async function refresh() {
+  const user = owner.value
+  if (!user) { accept(undefined); return }
+  await perform(async () => {
+    const result = await readHtmlDraft(user)
+    if (user === owner.value) accept(result)
+  })
+}
+
+onMounted(async () => {
+  await refresh()
+  if (!draft.value && props.conversion && owner.value && !error.value) await openSource(props.conversion)
+})
+onBeforeUnmount(stop)
+watch(owner, () => { stop(); accept(undefined); catalog.value = []; void refresh() })
+watch(transcript, () => { proposal.value = undefined })
+
+async function openSource(source: string) {
+  const expected = draft.value
+  if (expected) {
+    const decision = await confirm('Trocar rascunho HTML?', 'O rascunho atual será substituído neste navegador.', {
+      confirm: 'Trocar rascunho', cancel: 'Cancelar'
+    })
+    if (!decision.isConfirmed) return
+  }
+  await perform(async () => {
+    if (!source.trim() || source.length > 2 * 1024 * 1024) throw new Error('Selecione um arquivo HTML UTF-8 de até 2 MiB.')
+    const user = owner.value
+    const result = await openHtmlDraft(user, {
+      id: crypto.randomUUID(), owner: user, source, original: source, revision: 0, past: [], future: [], history: []
+    }, expected)
+    accept(result)
+    selectedSection.value = selectedField.value = destination.value = anchor.value = ''
+  })
+}
+
+async function importFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  try {
+    if (file.size > 2 * 1024 * 1024) throw new Error('Selecione um arquivo HTML UTF-8 de até 2 MiB.')
+    await openSource(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(await file.arrayBuffer()))
+  } catch (cause) {
+    error.value = cause instanceof Error && cause.name !== 'TypeError' ? cause.message : 'O arquivo precisa usar codificação UTF-8.'
+  }
+}
+
+async function submit(operation: HtmlOperation, expected = draft.value) {
+  const snapshot = expected
+  if (!snapshot) return
+  await perform(async () => {
+    if (snapshot.id !== draft.value?.id || snapshot.revision !== draft.value?.revision) throw new Error('A revisão mudou. Confira a alteração novamente.')
+    const command = { ...operation, commandId: crypto.randomUUID(), baseRevision: snapshot.revision }
+    const candidate = applyHtmlCommand(snapshot, command)
+    if (candidate.source.length > 2 * 1024 * 1024) throw new Error('O HTML excedeu 2 MiB.')
+    if (candidate.source !== snapshot.source && !['undo', 'redo'].includes(command.type)) {
+      const [before, after] = await Promise.all([checkHtml(snapshot.source), checkHtml(candidate.source)])
+      const known = [...before.errors]
+      for (const message of after.errors) {
+        const index = known.indexOf(message)
+        if (index < 0) { validation.value = after; throw new Error(message) }
+        known.splice(index, 1)
+      }
+    }
+    if (owner.value !== snapshot.owner) throw new Error('Sua sessão mudou. Abra o rascunho novamente.')
+    accept(await persistHtmlCommand(snapshot.owner, snapshot.id, command))
+    status.value = 'Alteração aplicada ao rascunho.'
+  })
+}
+
+async function validate(download = false) {
+  const current = draft.value
+  if (!current || !canReview.value) return
+  await perform(async () => {
+    const unchanged = current.source === current.original
+    if (!download || !unchanged) validation.value = await checkHtml(current.source)
+    if (download && (unchanged || validation.value?.isValid) && draft.value === current && owner.value === current.owner) {
+      downloadHtml(current.source, 'laudo-editado.html')
+    }
+  })
+}
+
+function choose(id: string, item = '') {
+  selectedSection.value = id
+  selectedField.value = item
+  destination.value = id
+  anchor.value = ''
+  title.value = structure.value.sections.find(group => group.id === id)?.name ?? ''
+  proposal.value = undefined
+}
+
+async function loadCatalog() {
+  if (catalog.value.length || busy.value) return
+  await perform(async () => {
+    const user = owner.value
+    const result = await api.get<{ data: StudioVariable[] }>('/api/web/modelos/variaveis')
+    if (user === owner.value) catalog.value = result.data
+  })
+}
+
+function addMeasure(item: StudioVariable, target: string): HtmlOperation {
+  if (item.formula?.trim() || item.dependencias?.length)
+    throw new Error('A medida calculada precisa de um mapeamento HTML verificado. Revise pelo código.')
+  const sigla = item.sigla.trim().toUpperCase()
+  if (!/^(?:VR_)?[A-Z0-9_]+$/.test(sigla)) throw new Error('A variável cadastrada não tem um identificador HTML compatível.')
+  return { type: 'add-field', section: target, id: sigla.startsWith('VR_') ? sigla : 'VR_' + sigla, label: item.nome, unit: item.unidade ?? '' }
+}
+
+function sectionOperation(label: string, beside: string): HtmlOperation {
+  const suffix = label.normalize('NFD').replace(/\p{M}/gu, '').replace(/[^A-Za-z0-9]+/g, ' ').trim()
+    .split(' ').map(word => word.charAt(0).toUpperCase() + word.slice(1)).join('')
+  return { type: 'add-section', beside, id: 'Collapse' + suffix, label }
+}
+
+function review(operation: HtmlOperation, label: string) {
+  if (!draft.value || !canReview.value) return
+  try {
+    applyHtmlCommand(draft.value, { ...operation, commandId: crypto.randomUUID(), baseRevision: draft.value.revision })
+    proposal.value = { operation, label, draftId: draft.value.id, revision: draft.value.revision }
+    error.value = ''
+  } catch (cause) { error.value = cause instanceof Error ? cause.message : 'Não foi possível preparar a alteração.' }
+}
+
+function reviewInstruction() {
+  proposal.value = undefined
+  status.value = error.value = ''
+  const phrase = transcript.value.trim().replace(/[.!?]+$/, '')
+  const fields = sections.value.flatMap(item => item.fields.filter(measure => measure.editable))
+  const identifyField = (name: string) => /^(esta|essa) medida$/i.test(name) && field.value ? field.value : resolveHtmlName(name, fields)
+  const identifySection = (name: string) => /^(esta|essa) se[çc][ãa]o$/i.test(name) && section.value ? section.value : resolveHtmlName(name, sections.value)
+  try {
+    if (/^(desfaça|desfazer)$/i.test(phrase)) return review({ type: 'undo' }, 'Desfazer a última alteração')
+    if (/^(refaça|refazer)$/i.test(phrase)) return review({ type: 'redo' }, 'Refazer a última alteração')
+    const renameSection = /^(?:renomeie|renomear) (?:a seção )?(.+?) para (.+)$/i.exec(phrase)
+    if (renameSection) {
+      const group = identifySection(renameSection[1]!)
+      return review({ type: 'rename-section', id: group.id, label: renameSection[2]! }, `Renomear ${group.name} para ${renameSection[2]}`)
+    }
+    const moveSection = /^(?:mova|mover) (?:a )?seção (.+?) antes d[ae] (?:seção )?(.+)$/i.exec(phrase)
+    if (moveSection) {
+      const group = identifySection(moveSection[1]!)
+      const position = identifySection(moveSection[2]!)
+      return review({ type: 'move-section', id: group.id, before: position.id }, `Mover ${group.name} antes de ${position.name}`)
+    }
+    const addSection = /^(?:crie|criar) (?:uma |a )?seção (.+?) (?:ao lado d[ae]|após) (?:seção )?(.+)$/i.exec(phrase)
+    if (addSection) {
+      const group = identifySection(addSection[2]!)
+      return review(sectionOperation(addSection[1]!, group.id), `Criar ${addSection[1]} ao lado de ${group.name}`)
+    }
+    const move = /^(?:mova|mover) (?:a medida )?(.+?) para (?:a seção )?(.+)$/i.exec(phrase)
+    if (move) {
+      const item = identifyField(move[1]!)
+      const target = identifySection(move[2]!)
+      return review({ type: 'move-field', id: item.id, section: target.id }, `Mover ${item.name} para ${target.name}`)
+    }
+    const remove = /^(?:remova|remover) (?:a medida )?(.+)$/i.exec(phrase)
+    if (remove) {
+      const item = identifyField(remove[1]!)
+      return review({ type: 'remove-field', id: item.id }, `Remover ${item.name}`)
+    }
+    const add = /^(?:adicione|adicionar) (?:a medida )?(.+?) (?:na|em) (?:seção )?(.+)$/i.exec(phrase)
+    if (add) {
+      if (!catalog.value.length) throw new Error('Abra o banco de medidas antes de incluir uma medida por voz.')
+      const target = identifySection(add[2]!)
+      const item = resolveHtmlName(add[1]!, catalog.value.map(item => ({ ...item, id: item.sigla, name: item.nome })))
+      return review(addMeasure(item, target.id), `Adicionar ${item.nome} em ${target.name}`)
+    }
+    throw new Error('Diga “Mova esta medida para a seção Aorta”, “Adicione Peso na seção Dados do paciente”, “Remova esta medida”, “Desfazer” ou “Refazer”.')
+  } catch (cause) { error.value = cause instanceof Error ? cause.message : 'Não foi possível interpretar a instrução.' }
+}
+
+function reviewAdd() {
+  const item = catalog.value.find(item => item.codVariavel === measure.value)
+  if (!item || !section.value) return
+  try { review(addMeasure(item, section.value.id), `Adicionar ${item.nome} em ${section.value.name}`) }
+  catch (cause) { error.value = cause instanceof Error ? cause.message : 'Medida indisponível.' }
+}
+
+async function applyProposal() {
+  const current = draft.value
+  const next = proposal.value
+  if (!current || !next || next.draftId !== current.id || next.revision !== current.revision) {
+    error.value = 'A revisão mudou. Confira a instrução novamente.'
+    return
+  }
+  await submit(next.operation, current)
+}
+</script>
+
+<template>
+  <div class="grid gap-4">
+    <div class="flex flex-wrap gap-2">
+      <input ref="fileInput" type="file" accept=".html,.htm,text/html" hidden @change="importFile">
+      <StudioDsButton icon="bi-folder2-open" :disabled="busy || !owner" @click="fileInput?.click()">Abrir HTML local</StudioDsButton>
+      <StudioDsButton v-if="conversion && conversion !== draft?.original" variant="secondary" :disabled="busy" @click="openSource(conversion)">Abrir conversão atual</StudioDsButton>
+      <StudioDsButton v-if="draft" variant="secondary" :disabled="busy" @click="refresh">Recarregar rascunho</StudioDsButton>
+      <StudioDsButton v-if="draft" variant="secondary" :disabled="!canReview" @click="validate()">Validar</StudioDsButton>
+      <StudioDsButton v-if="draft" variant="secondary" icon="bi-download" :disabled="!canReview" @click="validate(true)">Baixar HTML</StudioDsButton>
+    </div>
+    <p v-if="error" role="alert" class="text-sm text-ds-danger">{{ error }}</p>
+    <p v-if="status" role="status" class="text-sm">{{ status }}</p>
+    <p v-if="!draft">Abra um modelo HTML para editar seus campos e seções.</p>
+    <template v-else>
+      <div class="flex flex-wrap items-center gap-2">
+        <StudioDsButton :variant="tab === 'visual' ? 'primary' : 'secondary'" :aria-pressed="tab === 'visual'" @click="tab = 'visual'">Edição visual</StudioDsButton>
+        <StudioDsButton :variant="tab === 'code' ? 'primary' : 'secondary'" :aria-pressed="tab === 'code'" @click="tab = 'code'">Código</StudioDsButton>
+        <StudioDsButton variant="ghost" :disabled="!canReview || !draft.past.length" @click="submit({ type: 'undo' })">Desfazer</StudioDsButton>
+        <StudioDsButton variant="ghost" :disabled="!canReview || !draft.future.length" @click="submit({ type: 'redo' })">Refazer</StudioDsButton>
+        <p class="text-sm text-ds-muted">Rascunho neste navegador · Revisão {{ draft.revision }}</p>
+      </div>
+      <StudioDsCard v-if="tab === 'code'" title="Código HTML">
+        <textarea v-model="code" aria-label="Código HTML" class="studio-html-control min-h-96 w-full font-mono text-xs" spellcheck="false" />
+        <StudioDsButton :disabled="busy || code === draft.source" @click="submit({ type: 'source', source: code })">Aplicar código</StudioDsButton>
+      </StudioDsCard>
+      <template v-else>
+        <p v-if="code !== draft.source" role="status" class="text-sm">Aplique as alterações da aba Código para editar no painel visual.</p>
+        <p v-if="!sections.length || structure.unclassified.length" class="text-sm">
+          Seções ambíguas e campos sem seção reconhecida podem ser editados na aba Código.
+        </p>
+        <div class="grid min-w-0 gap-4 lg:grid-cols-[minmax(11rem,1fr)_minmax(0,2fr)_minmax(15rem,1fr)]">
+          <StudioDsCard title="Seções e campos">
+            <ul class="space-y-2">
+              <li v-for="group in structure.sections" :key="group.id + group.node.sourceCodeLocation?.startOffset">
+                <button type="button" class="studio-html-choice font-semibold" :aria-pressed="section?.id === group.id" @click="choose(group.id)">{{ group.name }}</button>
+                <ul class="pl-3">
+                  <li v-for="(item, index) in group.fields" :key="item.id + index">
+                    <button type="button" class="studio-html-choice text-sm" :aria-pressed="field?.id === item.id" @click="choose(group.id, item.id)">{{ item.name }}</button>
+                  </li>
+                </ul>
+              </li>
+              <li v-for="(id, index) in structure.unclassified" :key="id + index" class="break-all text-sm">{{ id }} · Código</li>
+            </ul>
+          </StudioDsCard>
+          <StudioDsCard title="Prévia estática">
+            <div class="grid gap-3 sm:grid-cols-2">
+              <div v-for="(column, columnIndex) in previewColumns" :key="columnIndex" class="grid content-start gap-3">
+              <section v-for="group in column" :key="group.id + group.node.sourceCodeLocation?.startOffset" class="min-w-0 rounded-ds-sm border border-ds-border p-2">
+                <button type="button" class="studio-html-choice font-semibold" :aria-pressed="section?.id === group.id" @click="choose(group.id)">{{ group.name }}</button>
+                <button v-for="(item, index) in group.fields" :key="item.id + index" type="button" :aria-pressed="field?.id === item.id" class="studio-html-choice text-sm" @click="choose(group.id, item.id)">{{ item.name }}</button>
+              </section>
+              </div>
+            </div>
+          </StudioDsCard>
+          <StudioDsCard title="Propriedades">
+            <div v-if="section" class="grid gap-2">
+              <p class="break-all text-sm">{{ field?.id || section.id }}</p>
+              <p v-if="!section.editable || (field && !field.editable)" class="text-sm">Estrutura ambígua. Edite pela aba Código.</p>
+              <template v-else-if="field">
+                <label>Seção de destino<select v-model="destination" class="studio-html-control w-full" @change="anchor = ''">
+                  <option v-for="group in sections" :key="group.id" :value="group.id">{{ group.name }}</option>
+                </select></label>
+                <label>Posição<select v-model="anchor" class="studio-html-control w-full">
+                  <option value="">No fim da seção</option>
+                  <option v-for="item in sections.find(group => group.id === destination)?.fields.filter(item => item.editable && item.id !== field?.id)" :key="item.id" :value="item.id">Antes de {{ item.name }}</option>
+                </select></label>
+                <StudioDsButton variant="secondary" :disabled="!canReview || !destination" @click="submit({ type: 'move-field', id: field.id, section: destination, before: anchor || undefined })">Mover campo</StudioDsButton>
+                <StudioDsButton variant="danger" :disabled="!canReview" @click="review({ type: 'remove-field', id: field.id }, 'Remover ' + field.name)">Propor remoção</StudioDsButton>
+              </template>
+              <template v-else>
+                <label>Título<input v-model="title" class="studio-html-control w-full"></label>
+                <StudioDsButton variant="secondary" :disabled="!canReview || !title.trim()" @click="submit({ type: 'rename-section', id: section.id, label: title })">Renomear seção</StudioDsButton>
+                <StudioDsButton variant="secondary" :disabled="!canReview || !title.trim()" @click="submit(sectionOperation(title, section.id))">Criar seção ao lado</StudioDsButton>
+                <label>Mover antes de<select v-model="anchor" class="studio-html-control w-full">
+                  <option value="">Selecione uma seção</option>
+                  <option v-for="group in sections.filter(item => item.id !== section?.id)" :key="group.id" :value="group.id">{{ group.name }}</option>
+                </select></label>
+                <StudioDsButton variant="secondary" :disabled="!canReview || !anchor" @click="submit({ type: 'move-section', id: section.id, before: anchor })">Mover seção</StudioDsButton>
+                <StudioDsButton v-if="!catalog.length" variant="secondary" :disabled="busy" @click="loadCatalog">Abrir banco de medidas</StudioDsButton>
+                <template v-else>
+                  <label>Buscar medida<input v-model="query" class="studio-html-control w-full" @input="measure = undefined"></label>
+                  <label>Medida<select v-model="measure" class="studio-html-control w-full">
+                    <option :value="undefined">Selecione uma medida</option>
+                    <option v-for="item in matches" :key="item.codVariavel" :value="item.codVariavel">{{ item.nome }} · {{ item.sigla }}</option>
+                  </select></label>
+                  <StudioDsButton variant="secondary" :disabled="!canReview || !measure" @click="reviewAdd">Adicionar medida</StudioDsButton>
+                </template>
+              </template>
+            </div>
+            <p v-else>Selecione uma seção ou medida na prévia.</p>
+          </StudioDsCard>
+        </div>
+        <StudioDsCard v-if="canUseVoice" title="Editar por voz ou texto">
+          <div class="grid gap-2">
+            <label>Instrução<textarea v-model="transcript" class="studio-html-control w-full" placeholder="Mova esta medida para a seção Aorta" /></label>
+            <p v-if="speechError" role="alert" class="text-sm text-ds-danger">Não foi possível captar a fala. Você pode digitar a instrução.</p>
+            <div class="flex flex-wrap gap-2">
+              <StudioDsButton v-if="isSupported" variant="secondary" icon="bi-mic" :disabled="busy" @click="isListening ? stop() : start()">{{ isListening ? 'Parar ditado' : 'Ditar instrução' }}</StudioDsButton>
+              <StudioDsButton :disabled="!canReview || !transcript.trim() || isListening" @click="reviewInstruction">Conferir instrução</StudioDsButton>
+            </div>
+          </div>
+        </StudioDsCard>
+        <StudioDsCard v-if="proposal" title="Conferir alteração">
+          <p class="mb-2">{{ proposal.label }}</p>
+          <div class="flex flex-wrap gap-2">
+            <StudioDsButton variant="secondary" @click="proposal = undefined">Cancelar</StudioDsButton>
+            <StudioDsButton :disabled="!canReview" @click="applyProposal">Aplicar alteração</StudioDsButton>
+          </div>
+        </StudioDsCard>
+      </template>
+      <StudioDsCard v-if="validation" title="Validação">
+        <StudioValidationPanel :validation="validation" format="html" />
+      </StudioDsCard>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.studio-html-control, .studio-html-choice {
+  min-height: 44px;
+  border: 1px solid var(--ds-divider);
+  border-radius: .5rem;
+  background: var(--ds-surface);
+  color: var(--ds-text);
+  padding: .5rem;
+  overflow-wrap: anywhere;
+}
+.studio-html-choice { display: block; width: 100%; text-align: start; }
+.studio-html-choice[aria-pressed="true"] { border-color: var(--ds-primary); background: var(--ds-surface-elevated); }
+.studio-html-control:focus-visible, .studio-html-choice:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
+</style>

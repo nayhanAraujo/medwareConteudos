@@ -4,6 +4,8 @@
 
 Antes de criar ou alterar qualquer interface nesta workspace, leia e aplique o [Design System do Medware SGC](docs/DESIGN_SYSTEM.md). O guia é a referência para componentes, temas, sidebar, acessibilidade e mobile-first.
 
+As mesmas regras estão espelhadas em `.cursor/rules/` (`design-system.mdc`, `studio.mdc`, `alertas-swal.mdc`) para orientar agentes do Cursor. O Studio (`/studio`) usa layout/tema próprios; ver `studio.mdc` e a seção correspondente em `docs/DESIGN_SYSTEM.md`.
+
 ## Implantação cliente/servidor
 
 - A aplicação (API/Nuxt) roda no **servidor**; o navegador e, quando aplicável, o Firebird clínico ficam na **máquina do usuário**.

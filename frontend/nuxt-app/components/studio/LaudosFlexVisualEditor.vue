@@ -7,12 +7,21 @@ import { isFlexSignatureInstruction, prepareFlexSignature } from '~/utils/laudos
 import { flexIntersectingFields, flexMaxTwips as maxTwips, flexSelectionRect, flexTwipsPerPixel as twips,
   moveFlexFields, type FlexPoint } from '~/utils/laudosFlexGeometry'
 
+import type { FlexFieldPatch, readFlexFieldProperties } from '~/utils/laudosFlexFieldProperties'
+import type { FlexOptions } from '~/utils/laudosFlexRecords'
+
+type FieldProperty = ReturnType<typeof readFlexFieldProperties>['fields'][number]
+type FieldPropertyData = { field: FieldProperty, linked: FieldProperty[], units: string[], formats: string[], options: FlexOptions[] }
+
 const props = defineProps<{
   guides: FlexGuide[]
   reservedVariables: string[]
   disabled: boolean
   active?: boolean
   validateAddition: (next: FlexGuide[]) => void
+  fieldPatches: readonly FlexFieldPatch[]
+  readProperties: (id: number, variable: string) => FieldPropertyData
+  validateProperties: (patches: readonly FlexFieldPatch[], decimals: ReadonlySet<number>) => void
   optionalDecimals: ReadonlySet<number>
   prepareDecimals: (target: Parameters<typeof prepareFlexOptionalDecimals>[2], selection: ReadonlySet<number>,
     choices: ReadonlyMap<string, number>) => ReturnType<typeof prepareFlexOptionalDecimals>
@@ -22,20 +31,24 @@ const props = defineProps<{
   loadRules?: () => Promise<import('~/composables/useLaudosFlexRules').LaudosFlexRule[]>
 }>()
 const emit = defineEmits<{
+  'update:properties': [readonly FlexFieldPatch[], ReadonlySet<number>]
   'update:guides': [FlexGuide[]], 'update:print': [string], 'update:optional-decimals': [ReadonlySet<number>]
 }>()
 const guideId = ref(props.guides[0]?.id)
 const selection = shallowRef(new Set<number>())
 type HistoryEntry = { kind: 'guides', before: FlexGuide[], after: FlexGuide[] }
   | { kind: 'print', before: string, after: string }
+  | { kind: 'properties', before: readonly FlexFieldPatch[], after: readonly FlexFieldPatch[], decimalsBefore: ReadonlySet<number>, decimalsAfter: ReadonlySet<number> }
   | { kind: 'decimals', before: ReadonlySet<number>, after: ReadonlySet<number> }
 const previous = shallowRef<HistoryEntry[]>([])
 const future = shallowRef<HistoryEntry[]>([])
-const objectTypes = { LB: 'Rótulo', TX: 'Texto', TG: 'Texto multilinha', CHK: 'Caixa de seleção' }
+const objectTypes = { LB: 'Rótulo', TX: 'Texto', TG: 'Texto multilinha', CHK: 'Caixa de seleção', BTN: 'Botão' }
 const newType = ref<keyof typeof objectTypes>('LB')
 const newTitle = ref('')
 const newVariable = ref('')
 const addOpen = ref(false)
+const pendingField = shallowRef<Omit<FlexObject, 'id' | 'x' | 'y'>>()
+const placementPoint = ref<FlexPoint>()
 const voiceOpen = ref(false)
 const voiceSteps = ref<{ openGuide: () => void }>()
 const addTitle = ref<HTMLInputElement>()
@@ -56,6 +69,31 @@ const canvasElement = ref<HTMLElement>()
 const guideStrip = ref<HTMLElement>()
 const variableField = ref<HTMLTextAreaElement>()
 const fontOpen = ref(false)
+const fieldProperties = shallowRef<FieldPropertyData>()
+
+function openFieldProperties(item: FlexObject) {
+  try {
+    const data = props.readProperties(item.id, item.variable)
+    fieldProperties.value = { ...data, field: { ...data.field, title: selectionName(item) } }
+  } catch (cause) {
+    propertyError.value = cause instanceof Error ? cause.message : 'Não foi possível abrir as propriedades.'
+  }
+}
+
+function applyFieldProperties(patches: FlexFieldPatch[]) {
+  const next = [...props.fieldPatches, ...patches]
+  const decimals = new Set(props.optionalDecimals)
+  for (const patch of patches) {
+    if (patch.newFormat !== undefined || patch.values.FORMAT !== undefined) decimals.delete(patch.id)
+  }
+  props.validateProperties(next, decimals)
+  previous.value = [...previous.value, {
+    kind: 'properties', before: props.fieldPatches, after: next,
+    decimalsBefore: props.optionalDecimals, decimalsAfter: decimals
+  }]
+  future.value = []
+  emit('update:properties', next, decimals)
+}
 const clickFieldId = ref<number>()
 const clickTarget = computed(() => guide.value?.objects.find(item => item.id === clickFieldId.value))
 const inspectorOpen = ref(true)
@@ -125,6 +163,7 @@ const checkboxWidths = computed(() => {
 })
 
 async function selectGuide(id: number) {
+  cancelPlacement()
   drag.value = undefined
   guideId.value = id
   selection.value = new Set()
@@ -182,8 +221,21 @@ function stepHistory(direction: 'undo' | 'redo') {
     copyMessage.value = 'A formatação das medidas mudou depois desta ação.'
     return
   }
+  if (entry.kind === 'properties') {
+    const undo = direction === 'undo'
+    const next = undo ? entry.before : entry.after
+    const decimals = undo ? entry.decimalsBefore : entry.decimalsAfter
+    try {
+      props.validateProperties(next, decimals)
+    } catch (cause) {
+      copyMessage.value = cause instanceof Error ? cause.message : 'Não foi possível restaurar as propriedades.'
+      return
+    }
+    emit('update:properties', next, decimals)
+  }
   destination.value = [...destination.value, entry]
   source.value = source.value.slice(0, -1)
+  if (entry.kind === 'properties') return
   if (entry.kind === 'print') {
     emit('update:print', direction === 'undo' ? entry.before : entry.after)
     return
@@ -198,7 +250,7 @@ function stepHistory(direction: 'undo' | 'redo') {
   emit('update:guides', next)
 }
 
-function pointerPoint(event: PointerEvent) {
+function pointerPoint(event: MouseEvent) {
   const bounds = canvasElement.value!.getBoundingClientRect()
   return { x: Math.round((event.clientX - bounds.left) * twips), y: Math.round((event.clientY - bounds.top) * twips) }
 }
@@ -346,6 +398,7 @@ function applyFont(next: FlexFont) {
 
 function shortcuts(event: KeyboardEvent) {
   if (clickTarget.value) return
+  if (pendingField.value && placementShortcut(event)) return
   if (event.key === 'Escape' && drag.value) {
     drag.value = undefined
     event.preventDefault()
@@ -400,6 +453,7 @@ async function copyVariable() {
 
 const addError = ref('')
 async function toggleAdd() {
+  cancelPlacement()
   addOpen.value = !addOpen.value
   if (!addOpen.value) return
   addError.value = ''
@@ -407,7 +461,7 @@ async function toggleAdd() {
   addTitle.value?.focus()
 }
 
-function addObject() {
+async function preparePlacement() {
   if (!guide.value || props.disabled || drag.value) return
   addError.value = ''
   const title = newTitle.value.trim()
@@ -420,15 +474,67 @@ function addObject() {
     addError.value = 'Essa variável já está em uso no formulário.'
     return
   }
-  const y = Math.min(maxTwips, Math.max(300, ...guide.value.objects.map(item => item.y + item.height + 150)))
-  const item: FlexObject = {
-    id: nextId, type: newType.value, title, variable, text: newType.value === 'LB' ? title : '',
-    x: 300, y, width: 2700, height: newType.value === 'TG' ? 900 : 360, editable: true
+  pendingField.value = {
+    type: newType.value, title, variable, text: ['LB', 'BTN'].includes(newType.value) ? title : '',
+    width: 2700, height: newType.value === 'TG' ? 900 : 360, editable: true, clickEditable: newType.value === 'BTN'
   }
-  if (insertObject(item)) {
-    newTitle.value = newVariable.value = ''
-    addOpen.value = false
+  addOpen.value = false
+  placementPoint.value = undefined
+  await nextTick()
+  viewport.value?.focus()
+}
+
+function cancelPlacement() {
+  pendingField.value = undefined
+  placementPoint.value = undefined
+}
+
+watch(() => props.active, active => { if (active === false) cancelPlacement() })
+
+function boundedPlacement({ x, y }: FlexPoint): FlexPoint {
+  const bounds = canvasElement.value
+  return {
+    x: Math.round(Math.max(0, Math.min(x, maxTwips, (bounds?.clientWidth ?? canvas.value.width) * twips - 1))),
+    y: Math.round(Math.max(0, Math.min(y, maxTwips, (bounds?.clientHeight ?? canvas.value.height) * twips - 1)))
   }
+}
+
+function previewPlacement(event: MouseEvent) {
+  placementPoint.value = boundedPlacement(pointerPoint(event))
+}
+
+function placeField(point: FlexPoint) {
+  const field = pendingField.value
+  if (!field || props.disabled) return
+  if (!insertObject({ ...field, id: nextId, ...boundedPlacement(point) })) return
+  newTitle.value = newVariable.value = ''
+  cancelPlacement()
+}
+
+function placementShortcut(event: KeyboardEvent) {
+  if (event.key === 'Escape') {
+    cancelPlacement()
+  } else {
+    if (event.target !== viewport.value || props.disabled) return false
+    const area = viewport.value!
+    const point = placementPoint.value ?? boundedPlacement({ x: area.scrollLeft * twips, y: area.scrollTop * twips })
+    const step = twips * (event.shiftKey ? 10 : 1)
+    switch (event.key) {
+      case 'Enter': placeField(point); break
+      case 'ArrowLeft': placementPoint.value = boundedPlacement({ ...point, x: point.x - step }); break
+      case 'ArrowRight': placementPoint.value = boundedPlacement({ ...point, x: point.x + step }); break
+      case 'ArrowUp': placementPoint.value = boundedPlacement({ ...point, y: point.y - step }); break
+      case 'ArrowDown': placementPoint.value = boundedPlacement({ ...point, y: point.y + step }); break
+      default: return false
+    }
+    if (placementPoint.value) {
+      const { x, y } = placementPoint.value
+      if (x / twips < area.scrollLeft || x / twips >= area.scrollLeft + area.clientWidth) area.scrollLeft = x / twips
+      if (y / twips < area.scrollTop || y / twips >= area.scrollTop + area.clientHeight) area.scrollTop = y / twips
+    }
+  }
+  event.preventDefault()
+  return true
 }
 
 function insertObject(item: FlexObject) {
@@ -534,6 +640,11 @@ async function prepareInstruction(instruction: string, choices: ReadonlyMap<stri
   <section aria-label="Editor de formulário" @keydown="shortcuts">
     <StudioDsCard v-if="!guides.length">
       <p>Este modelo não contém guias de formulário reconhecidas.</p>
+      <div v-if="pendingField" id="flex-placement-hint" class="field-actions">
+        <p role="status" class="field-hint">Clique na guia para posicionar {{ pendingField.title }}. Pelo teclado, use as setas e pressione Enter.</p>
+        <StudioDsButton variant="secondary" @click="cancelPlacement">Cancelar posicionamento</StudioDsButton>
+      </div>
+      <p v-if="addError && (addOpen || pendingField)" role="alert" class="text-ds-danger">{{ addError }}</p>
       <StudioLaudosFlexVoiceSteps v-if="active !== false" class="mt-3"
         :guide-name="print != null ? 'Texto de impressão' : 'Modelo'" :selection-size="0"
         :has-guide="false" :has-print="print != null" :disabled="disabled" :prepare="prepareInstruction" />
@@ -577,7 +688,7 @@ async function prepareInstruction(instruction: string, choices: ReadonlyMap<stri
         <p v-if="selected?.hasFunction" class="text-sm">A cópia está indisponível para campos com função própria.</p>
         <p role="status" class="text-sm">{{ copyMessage }}</p>
       </div>
-      <form v-if="addOpen" id="flex-add-field" class="add-field" @submit.prevent="addObject">
+      <form v-if="addOpen" id="flex-add-field" class="add-field" @submit.prevent="preparePlacement">
         <label>Tipo
           <select v-model="newType" class="control" :disabled="disabled">
             <option v-for="(label, type) in objectTypes" :key="type" :value="type">{{ label }}</option>
@@ -586,23 +697,28 @@ async function prepareInstruction(instruction: string, choices: ReadonlyMap<stri
         <label>Título<input ref="addTitle" v-model="newTitle" class="control" required :disabled="disabled"></label>
         <label>Variável<input v-model="newVariable" class="control" placeholder="VR_NOME" required :disabled="disabled"></label>
         <div class="add-actions">
-          <StudioDsButton type="submit" :disabled="disabled || !!drag">Adicionar à guia</StudioDsButton>
+          <StudioDsButton type="submit" :disabled="disabled || !!drag">Escolher posição</StudioDsButton>
           <StudioDsButton variant="ghost" @click="addOpen = false">Cancelar</StudioDsButton>
         </div>
-        <p v-if="addError" role="alert" class="text-ds-danger">{{ addError }}</p>
+
       </form>
+      <div v-if="pendingField" id="flex-placement-hint" class="field-actions">
+        <p role="status" class="field-hint">Clique na guia para posicionar {{ pendingField.title }}. Pelo teclado, use as setas e pressione Enter.</p>
+        <StudioDsButton variant="secondary" @click="cancelPlacement">Cancelar posicionamento</StudioDsButton>
+      </div>
+      <p v-if="addError && (addOpen || pendingField)" role="alert" class="text-ds-danger">{{ addError }}</p>
       <StudioLaudosFlexVoiceSteps v-if="voiceOpen && guide && active !== false" ref="voiceSteps" class="mb-3"
         :guide-name="displayGuide(guide.title)" :selection-size="selection.size"
         :has-guide="true" :has-print="print != null"
         :disabled="disabled || !!drag" :prepare="prepareInstruction" />
       <div class="visual-layout" :class="{ 'with-inspector': inspectorOpen }">
         <div class="min-w-0">
-          <div ref="viewport" class="canvas-viewport" tabindex="0" aria-label="Área rolável do formulário">
+          <div ref="viewport" class="canvas-viewport" tabindex="0" aria-label="Área rolável do formulário" :aria-describedby="pendingField ? 'flex-placement-hint' : undefined">
             <div ref="canvasElement" class="canvas" :class="{ 'gesture-active': !!drag }"
               :style="{ width: canvas.width + 'px', height: canvas.height + 'px' }"
               @pointerdown.self="startSelection" @pointermove="moveDrag" @pointerup="finishDrag"
               @pointercancel="finishDrag" @lostpointercapture="finishDrag">
-              <div v-for="item in visualObjects" :key="item.id" :data-field-id="item.id" class="canvas-item"
+              <div v-for="item in visualObjects" :key="item.id" :data-field-id="item.id" class="canvas-item" :inert="!!pendingField"
                 :class="{ 'is-selected': highlighted.has(item.id), 'is-editable': item.editable, 'is-label': item.type === 'LB', 'is-checkbox': item.type === 'CHK',
                   'is-empty-label': item.type === 'LB' && !previewTexts.get(item.id)?.trim(),
                   'is-short-text': item.type === 'TX', 'is-long-text': item.type === 'TG' }"
@@ -617,6 +733,14 @@ async function prepareInstruction(instruction: string, choices: ReadonlyMap<stri
                 </button>
                 <span v-if="selected?.id === item.id && item.editable && drag?.mode !== 'select'" class="resize-handle" aria-hidden="true"
                   @pointerdown.stop="startDrag($event, item, 'resize')" />
+              </div>
+              <div v-if="pendingField" class="placement-layer" aria-hidden="true" @pointermove="previewPlacement"
+                @click.stop="placeField(pointerPoint($event))">
+                <div v-if="placementPoint" class="placement-preview"
+                  :style="{ left: placementPoint.x / twips + 'px', top: placementPoint.y / twips + 'px',
+                    width: pendingField.width / twips + 'px', height: pendingField.height / twips + 'px' }">
+                  {{ pendingField.title }}
+                </div>
               </div>
               <div v-if="marquee" class="selection-box" aria-hidden="true"
                 :style="{ left: marquee.x / twips + 'px', top: marquee.y / twips + 'px',
@@ -647,6 +771,10 @@ async function prepareInstruction(instruction: string, choices: ReadonlyMap<stri
             <StudioDsButton v-if="previewSelection.variable" class="mb-3" variant="secondary" @click="copyVariable">Copiar nome</StudioDsButton>
             <StudioDsButton v-if="previewSelection.clickEditable" class="mb-3" variant="secondary" icon="bi-code-slash"
               :disabled="disabled || !!drag" @click="openClickEvent(previewSelection)">Editar evento Click</StudioDsButton>
+            <StudioDsButton v-if="previewSelection.editable && ['LB', 'TX', 'TG'].includes(previewSelection.type)" class="mb-3"
+              variant="secondary" icon="bi-sliders" aria-haspopup="dialog" :disabled="disabled || !!drag" @click="openFieldProperties(previewSelection)">
+              Editar propriedades do valor
+            </StudioDsButton>
             <label class="mb-3 grid gap-1 text-sm">Título
               <input class="control" type="text" :value="previewSelection.title"
                 :disabled="disabled || !!drag || !previewSelection.editable" @change="updateField($event, 'title')">
@@ -677,6 +805,7 @@ async function prepareInstruction(instruction: string, choices: ReadonlyMap<stri
           </StudioDsCard>
         </div>
       </div>
+      <StudioLaudosFlexFieldPropertiesDialog v-if="fieldProperties" :data="fieldProperties" :apply="applyFieldProperties" @close="fieldProperties = undefined" />
       <StudioLaudosFlexFontDialog v-if="fontOpen" :initial="currentFont" :apply="applyFont" @close="fontOpen = false" />
       <StudioLaudosFlexClickDialog v-if="clickTarget && guide" :title="selectionName(clickTarget)" :guide="displayGuide(guide.title)"
         :variable="clickTarget.variable" :script="clickTarget.clickScript ?? ''" :apply="applyClickEvent" @close="clickFieldId = undefined" />
@@ -702,6 +831,12 @@ async function prepareInstruction(instruction: string, choices: ReadonlyMap<stri
 .visual-inspector { display: grid; align-content: start; gap: .6rem; min-width: 0; }
 .canvas-viewport { block-size: var(--visual-height); overflow: auto; border: 1px solid var(--ds-divider, #a9bdcc); border-radius: .75rem; background: var(--ds-surface-elevated, #f3f7fa); }
 .canvas { position: relative; isolation: isolate; min-width: 100%; min-height: 100%; background-image: radial-gradient(color-mix(in srgb, var(--ds-text, #263c50) 12%, transparent) 1px, transparent 1px); background-size: 16px 16px; }
+.placement-layer { position: absolute; inset: 0; z-index: 10; cursor: crosshair; }
+.placement-preview {
+  position: absolute; border: 2px dashed var(--ds-primary, Highlight); border-radius: .3rem;
+  background: var(--ds-surface-elevated, Canvas); color: var(--ds-text, CanvasText);
+  overflow: hidden; padding-inline: .35rem; pointer-events: none;
+}
 .canvas.gesture-active { user-select: none; }
 .canvas-item { position: absolute; z-index: 1; border: 1px solid var(--ds-divider, #a9bdcc); background-color: var(--ds-surface, Canvas); border-radius: .3rem; }
 .canvas-item.is-label { z-index: 0; border: 0; background: transparent; }

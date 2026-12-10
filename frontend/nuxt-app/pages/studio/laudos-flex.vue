@@ -5,6 +5,7 @@ import { flexRecordControlVariables, readFlexRecords, writeFlexRecords, type Fle
 import { saveFlexBackup, type FlexFolder } from '~/utils/laudosFlexBackup'
 import { prepareFlexSplit } from '~/utils/laudosFlexSplit'
 import { prepareFlexOptionalDecimals, writeFlexOptionalDecimals } from '~/utils/laudosFlexDecimalFormats'
+import { readFlexFieldProperties, writeFlexFieldProperties, type FlexFieldPatch } from '~/utils/laudosFlexFieldProperties'
 import { stageFlexSplitChanges, type FlexSplitChange } from '~/utils/laudosFlexSplitRepair'
 
 definePageMeta({ layout: 'studio', studioAction: 'converter' })
@@ -40,6 +41,7 @@ const fileVersion = ref(0)
 const workspace = ref<typeof areas[number][0]>('visual')
 const layoutChanged = ref(false)
 const optionalDecimals = shallowRef<ReadonlySet<number>>(new Set())
+const fieldPatches = shallowRef<readonly FlexFieldPatch[]>([])
 const reservedVariables = shallowRef<string[]>([])
 const originalControlVariables = shallowRef<string[]>([])
 const folder = shallowRef<FlexFolder>()
@@ -68,8 +70,6 @@ const controlVariables = computed(() => [...new Set([...originalControlVariables
   .sort((a, b) => a.localeCompare(b, 'pt-BR')))
 const printVariables = computed(() => [...new Set([...reservedVariables.value, ...controlVariables.value,
   ...records.value?.normals.map(item => item.variable) ?? []])].filter(name => /^VR_/i.test(name)).sort())
-const normalize = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-const clickRecords = computed(() => new Map(guides.value.flatMap(guide =>
 const printVariableGroups = computed(() => {
   const modelVariable = /^VR_/i
   const groups = guides.value.map(guide => ({
@@ -82,6 +82,8 @@ const printVariableGroups = computed(() => {
   if (other.length) groups.push({ id: -1, label: 'Outras variáveis do modelo', names: other })
   return groups
 })
+const normalize = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+const clickRecords = computed(() => new Map(guides.value.flatMap(guide =>
   guide.objects.filter(field => field.clickEditable).map(field => [field.id, field] as const))))
 const functions = computed(() => model.value?.functions ?? [])
 const matches = computed(() => functions.value.filter(fn =>
@@ -238,6 +240,7 @@ async function openFile() {
       : parsedRecords.normals.length ? 'normals' : parsedRecords.options.length ? 'options' : 'print'
     layoutChanged.value = false
     optionalDecimals.value = new Set()
+    fieldPatches.value = []
     filename.value = file.name
     selected.value = parsed.functions[0]?.start
     edits.clear()
@@ -274,17 +277,21 @@ function updateLayout(next: FlexGuide[]) {
   error.value = status.value = ''
 }
 
-function combined(next = records.value, nextGuides = guides.value, nextEdits: ReadonlyMap<number, string> = edits) {
+function combined(next = records.value, nextGuides = guides.value, nextEdits: ReadonlyMap<number, string> = edits, patches = fieldPatches.value, decimals = optionalDecimals.value) {
   if (!model.value) throw new Error('Abra um modelo antes de editar.')
-  const functions = writeFlexOptionalDecimals(writeFlex(model.value, nextEdits), optionalDecimals.value)
+  const count = next?.options.length ?? 0
+  const configured = writeFlexFieldProperties(writeFlex(model.value, nextEdits), patches, count)
+  const functions = writeFlexOptionalDecimals(configured, decimals)
   const visual = layoutChanged.value || nextGuides !== guides.value ? writeFlexVisual(functions, nextGuides) : functions
-  return next && next !== originalRecords.value ? writeFlexRecords(visual, next, originalRecords.value) : visual
+  const withNewFields = writeFlexFieldProperties(visual, patches, count, true)
+  return next && next !== originalRecords.value ? writeFlexRecords(withNewFields, next, originalRecords.value) : withNewFields
 }
 
 function prepareDecimals(target: Parameters<typeof prepareFlexOptionalDecimals>[2], selection: ReadonlySet<number>, choices: ReadonlyMap<string, number>) {
   if (!model.value) throw new Error('Abra um modelo antes de editar.')
-  const prepared = prepareFlexOptionalDecimals(model.value.original, optionalDecimals.value, target, guides.value, selection, choices)
-  writeFlexOptionalDecimals(model.value.original, prepared.next)
+  const configured = writeFlexFieldProperties(model.value.original, fieldPatches.value, records.value?.options.length ?? 0)
+  const prepared = prepareFlexOptionalDecimals(configured, optionalDecimals.value, target, guides.value, selection, choices)
+  combined(records.value, guides.value, edits, fieldPatches.value, prepared.next)
   return prepared
 }
 
@@ -294,14 +301,35 @@ function updateDecimals(next: ReadonlySet<number>) {
   error.value = status.value = ''
 }
 
+function readProperties(id: number, variable: string) {
+  if (!model.value) throw new Error('Abra um modelo antes de editar.')
+  const base = writeFlexFieldProperties(model.value.original, fieldPatches.value, records.value?.options.length ?? 0)
+  const effective = readFlexFieldProperties(writeFlexOptionalDecimals(base, optionalDecimals.value))
+  const displayed = id < 0 ? readFlexFieldProperties(combined()) : effective
+  const field = id < 0
+    ? displayed.fields.find(item => item.variable.toUpperCase() === variable.toUpperCase())
+    : displayed.fields[id]
+  if (!field) throw new Error('Campo indisponível.')
+  const linked = field.variable ? effective.fields.filter(item =>
+    item.type === 'FC' && item.variable.toUpperCase() === field.variable.toUpperCase()) : []
+  return { field, linked, units: displayed.units, formats: displayed.formats, options: records.value?.options ?? [] }
+}
+
+function validateProperties(patches: readonly FlexFieldPatch[], decimals: ReadonlySet<number>) {
+  combined(records.value, guides.value, edits, patches, decimals)
+}
+
+function updateProperties(patches: readonly FlexFieldPatch[], decimals: ReadonlySet<number>) {
+  fieldPatches.value = patches
+  updateDecimals(decimals)
+}
+
 function validateRecords(next: FlexRecords) {
   combined(next)
 }
 
 function validateLayout(next: FlexGuide[]) {
-  if (!model.value) return
-  const visual = writeFlexVisual(model.value.original, next)
-  if (records.value && records.value !== originalRecords.value) writeFlexRecords(visual, records.value, originalRecords.value)
+  if (model.value) combined(records.value, next)
 }
 
 function updateRecords(next: FlexRecords) {
@@ -518,6 +546,10 @@ async function download() {
         :validate-addition="validateLayout"
         :optional-decimals="optionalDecimals"
         :prepare-decimals="prepareDecimals"
+        :field-patches="fieldPatches"
+        :read-properties="readProperties"
+        :validate-properties="validateProperties"
+        @update:properties="updateProperties"
         :print="records?.print"
         :signature-function-count="functions.filter(fn => fn.recordType === 'FC' && fn.variable.toUpperCase() === 'VR_ASSINATURA').length"
         :validate-print="validatePrint"

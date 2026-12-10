@@ -4,50 +4,38 @@ definePageMeta({ layout: 'studio', studioAction: 'converter' })
 
 const store = useConversionStore()
 const { validateContent } = useConversionApi()
-const { downloadHtml, downloadText, copyToClipboard } = useHtmlPreview()
+const { downloadText, copyToClipboard } = useHtmlPreview()
 const { toast } = useStudioSwal()
 
 const format = ref<ConversionFormat>(store.current?.format ?? 'html')
 const html = ref(store.current?.html ?? '')
 const text = ref(store.current?.text ?? '')
 const validation = ref(store.current?.validation ?? null)
-const executeScripts = ref(false)
 const loading = ref(false)
 
-const content = computed({
-  get: () => (format.value === 'modoTexto' ? text.value : html.value),
-  set: (value: string) => {
-    if (format.value === 'modoTexto') {
-      text.value = value
-    } else {
-      html.value = value
-    }
-  }
-})
-
-const hasContent = computed(() => content.value.length > 0)
+const editorMode = ref<'html' | 'txt'>(format.value === 'modoTexto' ? 'txt' : 'html')
+const hasContent = computed(() => text.value.length > 0)
 
 onMounted(() => {
   if (store.current) {
     format.value = store.current.format ?? 'html'
+    editorMode.value = format.value === 'modoTexto' ? 'txt' : 'html'
     html.value = store.current.html ?? ''
     text.value = store.current.text ?? ''
-    validation.value = store.current.validation
+    validation.value = format.value === 'modoTexto' ? store.current.validation : null
   }
 })
 
-watch([html, text, format], () => {
-  if (store.current) {
-    store.updateContent(store.current.id, format.value, content.value)
-  }
+watch(text, value => {
+  if (store.current?.format === 'modoTexto' && editorMode.value === 'txt') store.updateContent(store.current.id, 'modoTexto', value)
 })
 
 const handleValidate = async () => {
   if (!hasContent.value) return
   loading.value = true
   try {
-    validation.value = await validateContent(format.value, content.value)
-    const label = format.value === 'modoTexto' ? 'TXT' : 'HTML'
+    validation.value = await validateContent('modoTexto', text.value)
+    const label = 'TXT'
     toast(
       validation.value.isValid ? `${label} válido` : `${label} com erros`,
       validation.value.isValid ? 'success' : 'warning'
@@ -60,16 +48,12 @@ const handleValidate = async () => {
 }
 
 const handleCopy = async () => {
-  await copyToClipboard(content.value)
+  await copyToClipboard(text.value)
   toast('Copiado', 'success')
 }
 
 const handleDownload = () => {
-  if (format.value === 'modoTexto') {
-    downloadText(text.value, 'laudo-modo-texto.txt')
-  } else {
-    downloadHtml(html.value, 'laudo-editado.html')
-  }
+  downloadText(text.value, 'laudo-modo-texto.txt')
   toast('Download iniciado', 'success')
 }
 </script>
@@ -77,11 +61,17 @@ const handleDownload = () => {
 <template>
   <div>
     <StudioDsPageHeader
-      :title="format === 'modoTexto' ? 'Editor TXT' : 'Editor HTML'"
-      :subtitle="format === 'modoTexto' ? 'Edite e valide o modo texto LaudosUX' : 'Edite e valide o script LaudosUX gerado'"
+      :title="editorMode === 'txt' ? 'Editor TXT' : 'Editor HTML'"
+      :subtitle="editorMode === 'txt' ? 'Edite e valide o modo texto LaudosUX' : 'Edite e valide o script LaudosUX gerado'"
       icon="bi-code-slash"
     />
     <StudioDsPageShell>
+      <div class="mb-4 flex flex-wrap gap-2">
+        <StudioDsButton variant="secondary" :aria-pressed="editorMode === 'html'" @click="editorMode = 'html'">HTML</StudioDsButton>
+        <StudioDsButton variant="secondary" :aria-pressed="editorMode === 'txt'" @click="editorMode = 'txt'">TXT</StudioDsButton>
+      </div>
+      <StudioHtmlDraftEditor v-if="editorMode === 'html'" :conversion="html" />
+      <template v-else>
       <div class="mb-4 flex flex-wrap gap-3">
         <StudioDsButton icon="bi-check2-circle" :loading="loading" :disabled="!hasContent" @click="handleValidate">
           Validar
@@ -92,34 +82,27 @@ const handleDownload = () => {
         <StudioDsButton variant="secondary" icon="bi-download" :disabled="!hasContent" @click="handleDownload">
           Baixar
         </StudioDsButton>
-        <label v-if="format === 'html'" class="flex items-center gap-2 text-sm text-ds-muted">
-          <input v-model="executeScripts" type="checkbox" class="rounded">
-          Executar scripts no preview
-        </label>
       </div>
 
       <div class="grid gap-6 lg:grid-cols-2">
         <StudioDsCard title="Editor">
           <textarea
-            v-model="content"
+            v-model="text"
             class="h-[500px] w-full resize-none rounded-ds-sm border border-ds-field-border bg-ds-surface-elevated p-3 font-mono text-xs text-ds-text outline-none focus:border-ds-primary-accent focus:ring-1 focus:ring-ds-primary-accent"
-            :placeholder="format === 'modoTexto' ? 'Cole ou edite o TXT modo texto aqui...' : 'Cole ou edite o HTML LaudosUX aqui...'"
+            placeholder="Cole ou edite o TXT modo texto aqui..."
           />
         </StudioDsCard>
 
         <div class="space-y-6">
-          <StudioDsCard :title="format === 'modoTexto' ? 'Preview TXT (modo texto)' : 'Preview'">
-            <template v-if="format === 'modoTexto'">
-              <StudioModoTextoPreview :text="text" />
-            </template>            <template v-else>
-              <StudioHtmlPreviewFrame :html="html" :execute-scripts="executeScripts" />
-            </template>
+          <StudioDsCard title="Preview TXT (modo texto)">
+            <StudioModoTextoPreview :text="text" />
           </StudioDsCard>
           <StudioDsCard title="Validação">
-            <StudioValidationPanel :validation="validation" :format="format" />
+            <StudioValidationPanel :validation="validation" format="modoTexto" />
           </StudioDsCard>
         </div>
       </div>
+      </template>
     </StudioDsPageShell>
   </div>
 </template>
