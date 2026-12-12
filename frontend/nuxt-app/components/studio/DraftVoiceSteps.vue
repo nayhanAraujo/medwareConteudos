@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { isNormalityInstruction } from '~/utils/studioNormality'
 import type {StudioDraft} from '~/types/studioDraft'
-const props=defineProps<{draft:StudioDraft;normalities?:boolean;disabled?:boolean;selection?:{revision:number;sectionId:string|null;itemId:string|null}}>()
+const props=defineProps<{confirmPositions?:()=>void;draft:StudioDraft;normalities?:boolean;disabled?:boolean;selection?:{revision:number;sectionId:string|null;itemId:string|null}}>()
 const emit=defineEmits<{normality:[text:string];updated:[draft:StudioDraft,applied:boolean];blocked:[block:any];active:[active:boolean];editing:[];choice:[prompt:any]}>()
 const api=useApi()
 const {transcribeAudio}=useVoiceApi()
@@ -11,6 +11,7 @@ const attempt=ref<{commandId:string;expectedRevision:number;transcript:string;se
 watch([busy,isListening,attempt],()=>emit('active',busy.value||isListening.value||!!attempt.value))
 async function apply(){
   if(props.disabled||busy.value||isListening.value||!transcript.value.trim()&&!attempt.value)return
+  if (!attempt.value && isStudioPositionCommand(transcript.value)) { transcript.value=''; props.confirmPositions?.(); return }
   if(props.normalities && !attempt.value && isNormalityInstruction(transcript.value)){emit('normality', transcript.value.trim());stop();return}
   stop();busy.value=true;applying.value=true;error.value=''
   attempt.value??={commandId:crypto.randomUUID(),expectedRevision:props.draft.revision,transcript:transcript.value.trim(),selection:props.selection && {...props.selection}}

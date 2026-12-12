@@ -1,25 +1,25 @@
 <script setup lang="ts">
-import { createGestureNavigation, createPinch, navigationPose, pinchRatio, resolveMeasureMove, trackingGapMs, type GestureHand, type GesturePoint, type GestureSelection, type MeasureMove } from '~/utils/studioGesture'
+import { createGestureNavigation, navigationPose, pinchRatio, trackingGapMs, type GestureHand, type GesturePoint, type GestureSelection, type MeasureMove } from '~/utils/studioGesture'
+import StudioGestureBoard from './GestureBoard.vue'
 import type { Ref } from 'vue'
-import { dropAfterMidpoint, filterGestureCursor, framingHint, handBounds, projectHandBounds, type HandBounds } from '~/utils/studioGesture'
+import { framingHint, handBounds, projectHandBounds, type HandBounds } from '~/utils/studioGesture'
 
 const props = defineProps<{
   model: HTMLElement | null
   revision: string | number | null
+  applyPositions: (moves: MeasureMove[]) => Promise<boolean>
   suspended?: string
   pinchSuspended?: boolean
 }>()
-const emit = defineEmits<{ move: [move: MeasureMove]; select: [selection: GestureSelection] }>()
+const emit = defineEmits<{ select: [selection: GestureSelection] }>()
 const base = useRuntimeConfig().app.baseURL
+const board = ref<InstanceType<typeof StudioGestureBoard> | null>(null)
 const video = ref<HTMLVideoElement | null>(null)
 const state = ref<'off' | 'starting' | 'ready'>('off')
 const error = ref('')
 const desktop = ref(false)
 const cursor = ref<GesturePoint | null>(null)
 const outline = ref<DOMRect | null>(null)
-const line = ref<{ x: number; y: number; width: number } | null>(null)
-const grabbed = ref<string | null>(null)
-const pinch = createPinch()
 const navigation = createGestureNavigation()
 const progress = ref(0)
 const scrolling = ref(false)
@@ -44,22 +44,12 @@ let generation = 0
 let framePending = false
 let lastVideoTime = -1
 let lastResult = 0
-let dragRevision: typeof props.revision
-let dragSections: { id: string; items: string[] }[] = []
-let smooth: GesturePoint | null = null
-let previousDrop: { node: HTMLElement; after: boolean } | null = null
-
 function reset() {
+  board.value?.freeze()
   bounds.value = null
   palmSize.value = 0
-  pinch.reset()
   cursor.value = null
-  smooth = null
   outline.value = null
-  line.value = null
-  grabbed.value = null
-  dragSections = []
-  previousDrop = null
   resetNavigation()
   selectionStatus.value = ''
 }
@@ -143,83 +133,6 @@ function blocked() {
   ).some(element => element.getClientRects().length && getComputedStyle(element).visibility === 'visible')
 }
 
-function measureOrder() {
-  const sections = new Map<string, string[]>()
-  for (const node of props.model?.querySelectorAll<HTMLElement>('[data-gesture-section]') ?? []) {
-    const { gestureSection: sectionId, gestureItem: itemId } = node.dataset
-    if (!sectionId) continue
-    if (!sections.has(sectionId)) sections.set(sectionId, [])
-    if (itemId) sections.get(sectionId)!.push(itemId)
-  }
-  return Array.from(sections, ([id, items]) => ({ id, items }))
-}
-
-function targetAt(point: GesturePoint) {
-  const target = document.elementFromPoint(point.x, point.y)?.closest<HTMLElement>('[data-gesture-section]')
-  if (!target || !props.model?.contains(target)) {
-    previousDrop = null
-    return null
-  }
-  const { gestureSection: sectionId, gestureItem: itemId, gestureNext } = target.dataset
-  if (!sectionId) {
-    previousDrop = null
-    return null
-  }
-  const rect = target.getBoundingClientRect()
-  const lastSide = precision.value && grabbed.value && previousDrop?.node === target ? previousDrop.after : undefined
-  const after = !itemId || dropAfterMidpoint(point.y - (rect.top + rect.height / 2), lastSide)
-  previousDrop = grabbed.value && itemId ? { node: target, after } : null
-  return { node: target, sectionId, itemId, beforeItemId: after ? gestureNext || null : itemId ?? null, rect, after }
-}
-
-function updateHand(hand: GestureHand | null, timestamp: number, aspect: number) {
-  const index = hand?.[8]
-  const ratio = hand && pinchRatio(hand, aspect)
-  const action = pinch.sample(ratio, timestamp)
-  if (!hand || !index || action === 'lost') {
-    reset()
-    return
-  }
-  const wrist = hand?.[0], palm = hand?.[9]
-  palmSize.value = wrist && palm ? Math.hypot((palm.x - wrist.x) * aspect, palm.y - wrist.y) : 0
-  bounds.value = handBounds(hand)
-
-  // A smaller active area in the image lets the cursor reach the viewport edges comfortably.
-  const map = (value: number, size: number) => Math.max(0, Math.min(size - 1, (value - 0.04) / 0.92 * size))
-  const x = map(1 - index.x, window.innerWidth)
-  const y = map(index.y, window.innerHeight)
-  smooth = filterGestureCursor(smooth, { x, y }, precision.value, !!grabbed.value, { x: window.innerWidth, y: window.innerHeight })
-  cursor.value = smooth
-
-  const target = targetAt(smooth)
-  if (action === 'grab' && target?.itemId && !props.pinchSuspended) {
-    grabbed.value = target.itemId
-    dragRevision = props.revision
-    dragSections = measureOrder()
-  }
-
-  const sourceId = grabbed.value
-  outline.value = !sourceId && target?.itemId ? target.rect : null
-  const move = sourceId && target ? { sourceId, sectionId: target.sectionId, beforeItemId: target.beforeItemId } : null
-  // On release, a lagging cursor must not commit to a row the hand has already left.
-  const rawDestination = action === 'release' && precision.value
-    ? document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-gesture-section]') : null
-  const releaseMatches = action !== 'release' || !precision.value || rawDestination === target?.node
-  const valid = move && releaseMatches && resolveMeasureMove(dragSections, move) !== null
-  line.value = valid && target
-    ? { x: target.rect.left, y: target.after ? target.rect.bottom : target.rect.top, width: target.rect.width }
-    : null
-  if (action === 'release') {
-    grabbed.value = null
-    dragSections = []
-    previousDrop = null
-    line.value = null
-    if (move && valid && dragRevision === props.revision && !blocked()) emit('move', move)
-  }
-  if (sourceId || pinch.isClosed() || action === 'release') resetNavigation()
-  else updateNavigation(hand, aspect, ratio, timestamp, smooth)
-}
-
 function render() {
   animation = requestAnimationFrame(render)
   const now = performance.now()
@@ -231,8 +144,8 @@ function render() {
   }
   if (lastResult && now - lastResult > trackingGapMs) reset()
   if (scrolling.value && scrollSpeed) scrollModel(scrollSpeed * elapsed / 1000)
-  if (grabbed.value && cursor.value) {
-    const y = cursor.value.y
+  if (board.value?.dragPoint) {
+    const y = board.value.dragPoint.y
     const edge = 64
     if (y < edge) window.scrollBy(0, -Math.ceil((edge - y) / 16))
     else if (y > window.innerHeight - edge) window.scrollBy(0, Math.ceil((y - window.innerHeight + edge) / 16))
@@ -261,7 +174,7 @@ function render() {
   })
 }
 
-type WorkerReply = { type: 'ready' | 'error' } | { type: 'frame'; hand: GestureHand | null; timestamp: number; aspect: number }
+type WorkerReply = { type: 'ready' | 'error' } | { type: 'frame'; hands: { points: GestureHand; side: string; confidence: number }[]; timestamp: number; aspect: number }
 
 async function start() {
   if (state.value !== 'off' || blocked()) return
@@ -308,7 +221,17 @@ async function start() {
       } else if (data.type === 'frame') {
         framePending = false
         lastResult = performance.now()
-        if (lastResult - data.timestamp <= trackingGapMs && !blocked()) updateHand(data.hand, data.timestamp, data.aspect)
+        if (lastResult - data.timestamp <= trackingGapMs && !blocked()) {
+          board.value?.sample(data.hands, data.timestamp, data.aspect)
+          const hand = data.hands[0]?.points
+          bounds.value = hand ? handBounds(hand) : null
+          palmSize.value = hand ? Math.hypot((hand[0]!.x-hand[9]!.x)*data.aspect, hand[0]!.y-hand[9]!.y) : 0
+          if (hand && data.hands.length === 1 && !board.value?.dragging) {
+            const tip = hand[8]!
+            cursor.value = { x:(1-tip.x)*innerWidth, y:tip.y*innerHeight }
+            updateNavigation(hand, data.aspect, pinchRatio(hand,data.aspect), data.timestamp, { x:(1-tip.x)*innerWidth, y:tip.y*innerHeight })
+          } else { cursor.value = null; outline.value = null; resetNavigation() }
+        }
         else reset()
       } else {
         fail('Não foi possível iniciar ou continuar o reconhecimento de mãos.')
@@ -336,8 +259,9 @@ function escape(event: KeyboardEvent) {
   if (event.key === 'Escape') reset()
 }
 
+defineExpose({ confirmPositions: () => board.value?.confirmPositions() })
 watch(() => [props.revision, props.suspended, props.model], reset, { flush: 'sync' })
-watch(() => props.pinchSuspended, suspended => { if (suspended && grabbed.value) reset() }, { flush: 'sync' })
+watch(() => props.pinchSuspended, suspended => { if (suspended && board.value?.dragging) reset() }, { flush: 'sync' })
 watch(precision, reset, { flush: 'sync' })
 onMounted(() => {
   screen = matchMedia(zone)
@@ -383,23 +307,22 @@ onBeforeUnmount(() => {
         </select>
       </label>
       <label class="inline-flex items-center gap-2">
-        <input v-model="precision" type="checkbox" :disabled="!!grabbed"> Modo Precisão
+        <input v-model="precision" type="checkbox" :disabled="board?.dragging"> Modo Precisão
       </label>
     </div>
     <p v-if="suspended" role="status">{{ suspended }}</p>
     <p v-else-if="state === 'starting'" role="status">Aguardando câmera e reconhecimento de mãos…</p>
     <template v-else-if="state === 'ready'">
       <p role="status">{{ guide }}</p>
-      <p v-if="grabbed || scrolling || selectionStatus" role="status">{{ grabbed
-        ? (line ? 'Destino válido. Abra os dedos para soltar.' : 'Medida capturada. Aponte para um destino válido.')
-        : scrolling ? 'Rolagem ativa.' : selectionStatus }}</p>
+      <p v-if="scrolling || selectionStatus" role="status">{{ scrolling ? 'Rolagem ativa.' : selectionStatus }}</p>
     </template>
+    <StudioGestureBoard ref="board" :model="model" :revision="revision" :active="state === 'ready'" :disabled="!!suspended || !!pinchSuspended" :precision="precision" :apply-positions="applyPositions" />
     <details><summary>Como usar os gestos</summary>
       <ul class="mt-2 list-disc space-y-1 pl-5">
         <li>Mantenha o indicador sobre a medida até aparecer “Selecionada” na linha. Depois, diga “Mova esta medida…”</li>
         <li>Para selecionar uma seção, mantenha o indicador sobre o título.</li>
         <li>Abra a palma sobre o modelo, aguarde a ativação e mova a mão para cima ou para baixo para rolar.</li>
-        <li>Faça uma pinça sobre a medida e solte os dedos no destino para movê-la. Use Esc para cancelar.</li>
+        <li>Feche uma pinça sobre cada cartão. Solte no espaço livre para organizar ou sobre uma seção para propor a posição. Use Esc para cancelar.</li>
       </ul>
     </details>
     <p v-if="error" role="alert" class="text-ds-danger">{{ error }}</p>
@@ -409,10 +332,6 @@ onBeforeUnmount(() => {
       <div v-if="outline" class="absolute rounded outline-2 outline-current"
         :class="progress > 0 && progress < 1 ? 'outline-solid' : 'outline-dashed text-ds-muted'"
         :style="{ left: outline.left + 'px', top: outline.top + 'px', width: outline.width + 'px', height: outline.height + 'px' }" />
-      <div v-if="line" class="absolute h-1 -translate-y-1/2 rounded bg-current shadow"
-        :style="{ left: line.x + 'px', top: line.y + 'px', width: line.width + 'px' }" />
-      <div class="absolute size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-current shadow"
-        :class="{ 'bg-current': grabbed }" :style="{ left: cursor.x + 'px', top: cursor.y + 'px' }" />
       <div v-if="progress > 0 && progress < 1" class="absolute -translate-x-1/2 rounded border border-ds-divider bg-ds-surface px-2 py-1 text-xs text-ds-text shadow"
         :style="{ left: `clamp(100px, ${cursor.x}px, calc(100vw - 100px))`, top: `min(${cursor.y + 13}px, calc(100vh - 40px))` }">
         {{ outline ? 'Continue apontando' : 'Mantenha a palma aberta' }}

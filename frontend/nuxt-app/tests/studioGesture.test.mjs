@@ -68,101 +68,6 @@ test('resolves downward reorder, cross-column and empty section using the same a
   }
 })
 
-const component = await readFile(new URL('../components/studio/GestureControls.vue', import.meta.url), 'utf8')
-const script = stripTypeScriptTypes(component.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm, ''))
-function fixture(precision = false, initiallyGrabbing = true) {
-  const elements = [
-    { gestureSection: 'left', gestureItem: 'weight', gestureNext: 'height' },
-    { gestureSection: 'left', gestureItem: 'height' },
-    { gestureSection: 'right' }
-  ].map(dataset => ({
-    dataset: { ...dataset, gestureSelect: dataset.gestureSection, gestureSelectItem: dataset.gestureItem },
-    closest(selector) { return selector === '[data-gesture-select]' && !dataset.gestureItem ? null : this },
-    getBoundingClientRect: () => ({ top: 200, bottom: 300, height: 100, left: 300, width: 400 })
-  }))
-  let hit = elements[0]
-  let modal = false
-  const document = {
-    querySelectorAll: () => modal ? [{ getClientRects: () => [1] }] : [],
-    elementFromPoint: () => hit
-  }
-  const props = reactive({
-    revision: 1, suspended: '',
-    model: { contains: node => elements.includes(node), querySelectorAll: () => elements }
-  })
-  const events = []
-  const setup = new Function(
-    'defineProps', 'defineEmits', 'useRuntimeConfig', 'ref', 'watch', 'onMounted', 'onBeforeUnmount',
-    'createPinch', 'pinchRatio', 'resolveMeasureMove', 'trackingGapMs', 'window', 'document', 'getComputedStyle',
-    'createGestureNavigation', 'minimumNavigationPalm', 'navigationPose',
-    'inject', 'computed', 'dropAfterMidpoint', 'filterGestureCursor', 'framingHint', 'handBounds', 'projectHandBounds',
-    script + '\nreturn { updateHand, escape, grabbed, line, outline, progress }'
-  )
-  const view = setup(
-    () => props, () => (type, move) => events.push([type, move]), () => ({ app: { baseURL: '/' } }),
-    ref, watch, () => {}, () => {}, createPinch, pinchRatio, resolveMeasureMove, trackingGapMs,
-    { innerWidth: 1100, innerHeight: 800 }, document, () => ({ visibility: 'visible' }),
-    createGestureNavigation, minimumNavigationPalm, navigationPose,
-    (_, defaults) => ({ ...defaults(), precision: ref(precision) }), computed,
-    dropAfterMidpoint, filterGestureCursor, framingHint, handBounds, projectHandBounds
-  )
-  function sample(ratio, time) {
-    const hand = []
-    hand[0] = { x: 0, y: 0, z: 0 }
-    hand[9] = { x: 0, y: 0.2, z: 0 }
-    hand[8] = { x: 0.5, y: 0.36, z: 0 }
-    hand[4] = { x: 0.5 - ratio * 0.2, y: 0.36, z: 0 }
-    view.updateHand(hand, time, 1)
-  }
-  if (initiallyGrabbing) {
-    sample(0.6, 0)
-    sample(0.6, 100)
-    sample(0.15, 120)
-    sample(0.15, 220)
-    assert.equal(view.grabbed.value, 'weight')
-  }
-  return {
-    props, view, events, sample,
-    release: () => { sample(0.6, 250); sample(0.6, 350); sample(0.6, 450) },
-    pointAt: index => { hit = elements[index] },
-    openModal: () => { modal = true }
-  }
-}
-
-test('one confirmed release sends one move after the target row', () => {
-  const gesture = fixture()
-  gesture.pointAt(1)
-  gesture.release()
-  assert.deepEqual(gesture.events, [['move', { sourceId: 'weight', sectionId: 'left', beforeItemId: null }]])
-  assert.equal(gesture.view.line.value, null)
-})
-
-test('releasing over the end of an empty section sends its stable ID', () => {
-  const gesture = fixture()
-  gesture.pointAt(2)
-  gesture.release()
-  assert.deepEqual(gesture.events, [['move', { sourceId: 'weight', sectionId: 'right', beforeItemId: null }]])
-})
-
-test('release cannot move the measure after cancellation or over an invalid target', () => {
-  for (const cancel of [
-    gesture => { gesture.props.revision++ },
-    gesture => { gesture.props.suspended = 'Voz ativa' },
-    gesture => { gesture.props.pinchSuspended = true },
-    gesture => gesture.openModal(),
-    gesture => gesture.view.escape({ key: 'Escape' }),
-    gesture => gesture.view.updateHand(null, 240, 1),
-    gesture => gesture.pointAt(-1),
-    gesture => gesture.pointAt(0)
-  ]) {
-    const gesture = fixture()
-    gesture.pointAt(2)
-    cancel(gesture)
-    gesture.release()
-    assert.deepEqual(gesture.events, [])
-  }
-})
-
 test('pointing requires the same row for 600 ms and tolerates motion within it', () => {
   const navigation = createGestureNavigation()
   const point = { x: 100, y: 100 }
@@ -190,28 +95,6 @@ test('an uncertain hand briefly pauses selection and cannot confirm it', () => {
   assert.equal(navigation.sample('weight', point, 710).selected, false)
   assert.equal(navigation.sample('weight', point, 830, 'uncertain-point').selected, false)
   assert.equal(navigation.sample('weight', point, 875).progress, 0)
-})
-
-test('a hover outline does not select a measure and confirmed pointing emits its exact target', () => {
-  const gesture = fixture(true, false)
-  gesture.sample(0.65, 0)
-  assert.ok(gesture.view.outline.value)
-  assert.equal(gesture.view.progress.value, 0)
-  assert.deepEqual(gesture.events, [])
-  const hand = Array.from({length:21}, () => ({ x:0.5, y:0.5, z:0 }))
-  hand[0].y = 0.65
-  hand[6].y = 0.47
-  hand[8].y = 0.40
-  hand[4].y = 0.46
-  gesture.pointAt(1)
-  for (const at of [100, 300, 500]) gesture.view.updateHand(hand, at, 1)
-  gesture.props.pinchSuspended = true
-  gesture.view.updateHand(hand, 699, 1)
-  assert.deepEqual(gesture.events, [])
-  gesture.view.updateHand(hand, 700, 1)
-  gesture.view.updateHand(hand, 800, 1)
-  gesture.view.updateHand(null, 900, 1)
-  assert.deepEqual(gesture.events, [['select', { sectionId: 'left', itemId: 'height' }]])
 })
 
 test('palm uses a neutral zone and must stabilize again after a reset', () => {
@@ -280,21 +163,40 @@ test('drop side is stable within 8 px and resets on a new row', () => {
   assert.equal(dropAfterMidpoint(1, undefined), true)
 })
 
-test('precision cannot commit after leaving a drop target or cancelling', () => {
-  const invalid = fixture(true)
-  invalid.pointAt(-1)
-  invalid.release()
-  assert.deepEqual(invalid.events, [])
-  const cancelled = fixture(true)
-  cancelled.pointAt(1)
-  cancelled.view.escape({ key:'Escape' })
-  cancelled.release()
-  assert.deepEqual(cancelled.events, [])
-})
-
-test('precision still commits once when the indicated destination is valid', () => {
-  const gesture = fixture(true)
-  gesture.pointAt(2)
-  gesture.release()
-  assert.deepEqual(gesture.events, [['move', { sourceId:'weight', sectionId:'right', beforeItemId:null }]])
+test('two pinches retain independent ownership and release only stages a batch', async () => {
+  const component = await readFile(new URL('../components/studio/GestureBoard.vue', import.meta.url), 'utf8')
+  const script = stripTypeScriptTypes(component.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm,''))
+  const makeRow = (id, section) => ({
+    dataset: {gestureItem:id, gestureSection:section, gestureLabel:id},
+    closest(selector) { return selector==='[data-gesture-section]' ? this : null },
+    getBoundingClientRect: () => ({top:0,height:20,bottom:20,left:0,width:100})
+  })
+  const rows = [makeRow('peso','a'),makeRow('altura','a'),makeRow(null,'b')]
+  let drop = false
+  const model = {querySelectorAll:selector=>selector==='[data-gesture-section]'?rows:[], contains:el=>rows.includes(el)}
+  const calls = []
+  const props = {model,active:true,precision:false,disabled:false,applyPositions:async moves=>{calls.push(moves);return true}}
+  const api = {defineProps:()=>props,defineExpose:()=>{},ref,reactive,computed,watch:()=>{},onBeforeUnmount:()=>{},createPinch,pinchRatio,resolveMeasureMove,trackingGapMs,dropAfterMidpoint,filterGestureCursor,innerWidth:1000,innerHeight:800,
+    document:{elementsFromPoint:x=>[drop?rows[2]:rows[x<500?0:1]]}}
+  const board = new Function(...Object.keys(api),script+'\nrefresh();return {sample,tracks,pending,review,confirmPositions}')(...Object.values(api))
+  function hand(side,ratio) {
+    const x = side==='Left'?0.7:0.3
+    const points = Array.from({length:21},()=>({x,y:0.5,z:0}))
+    points[9].y=0.7
+    points[4].x=x+ratio*0.2
+    return {side,confidence:1,points}
+  }
+  const both = (ratio,time) => board.sample([hand('Right',ratio),hand('Left',ratio)],time,1)
+  both(0.7,0);both(0.7,110);both(0.1,150);both(0.1,260)
+  assert.equal(board.tracks.Left.held,'peso')
+  assert.equal(board.tracks.Right.held,'altura')
+  board.sample([hand('Right',0.1)],290,1)
+  assert.equal(board.pending.value.length,0)
+  both(0.1,320)
+  drop=true
+  both(0.7,350);both(0.7,460)
+  assert.deepEqual(calls,[])
+  assert.deepEqual(board.review.value[0].items,['peso','altura'])
+  await board.confirmPositions()
+  assert.deepEqual(calls[0].map(m=>m.sourceId),['peso','altura'])
 })

@@ -7,7 +7,8 @@ import type { HubConnection } from '@microsoft/signalr'
 
 type VoiceSelection = { revision: number; sectionId: string | null; itemId: string | null }
 
-export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNormality?:(text:string)=>void; draftId?: () => string | null | undefined; onDraft?: (draft: unknown, applied: boolean) => void; onTemporaryChange?: (before: CampoScript[]) => void; onChoice?: (choice: unknown) => void; onBlocked?: (block: unknown) => void; summarize?: (name: string, result: any) => string; selection?: () => VoiceSelection | undefined; audioSuspended?: () => boolean; wakeBlocked?: () => boolean }) {
+export function useRealtimeVoice(options?: { confirmPositions?: () => void; interactiveChoices?: boolean; onNormality?:(text:string)=>void; draftId?: () => string | null | undefined; onDraft?: (draft: unknown, applied: boolean) => void; onTemporaryChange?: (before: CampoScript[]) => void; onChoice?: (choice: unknown) => void; onBlocked?: (block: unknown) => void; summarize?: (name: string, result: any) => string; selection?: () => VoiceSelection | undefined; audioSuspended?: () => boolean; wakeBlocked?: () => boolean }) {
+  let positionsRequested = false
   const config = useRuntimeConfig()
   const auth = useAuthStore()
   const store = useVoiceSessionStore()
@@ -23,6 +24,14 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
   const turnPending = ref(false)
   const wakeAvailable = String(config.public.studioWakeEnabled) === 'true' && !!config.public.studioWakeModel
   const wakeState = ref<'off' | 'initializing' | 'waiting' | 'command' | 'processing'>('off')
+  async function confirmWhenIdle() {
+    if (!positionsRequested || turnPending.value || speaking.value || processing.value || wakeState.value === 'command' || wakeState.value === 'processing') return
+    positionsRequested = false
+    await nextTick()
+    options?.confirmPositions?.()
+  }
+
+  watch([turnPending,speaking,processing,wakeState], confirmWhenIdle, {flush:'sync'})
   const wakeDeadline = ref(0)
   const micLevel = ref(0)
   const appliedChanges = ref(0)
@@ -330,6 +339,10 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
     hub.on('ChoiceRequested', e => { if (belongs(e)) { turnPending.value = false; measureNotice.value = ''; if (e.draft) options?.onDraft?.(e.draft, false); options?.onChoice?.(e); if (detector) waiting() } })
     hub.on('Transcript', e => {
       if (!belongs(e)) return
+      if (options?.confirmPositions && isStudioPositionCommand(e.text)) {
+        positionsRequested = true
+        void confirmWhenIdle()
+      }
       if (detector && ['command','processing'].includes(wakeState.value)) {
         const id = e.turnId || wakeTurnId
         const turn = wakeTurn(id)
@@ -429,6 +442,7 @@ export function useRealtimeVoice(options?: { interactiveChoices?: boolean; onNor
   }
 
   async function stop() {
+    positionsRequested = false
     disableWake()
     const hub = connection
     connection = null; connected.value = false; proposal.value = null; speaking.value = false; saving.value = false

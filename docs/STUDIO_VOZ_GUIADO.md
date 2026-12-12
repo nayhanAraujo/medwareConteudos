@@ -86,12 +86,14 @@ o WASM. [Modelo oficial](https://developers.google.com/edge/mediapipe/solutions/
 
 1. Abra `/studio/voz` no Chrome ou Edge em localhost ou HTTPS. Abra um modelo com
    Peso e Altura na mesma seção e uma seção na outra coluna.
-2. Ative a câmera e aponte para Peso. Junte o polegar e o indicador, leve a
-   medida até aparecer a linha depois de Altura e abra os dedos. Repita para
-   mover Peso à área tracejada de uma seção na outra coluna, inclusive vazia.
-3. Faça outra pinça e pressione **Esc**, tire a mão de cena ou solte fora da
-   área do modelo. A ordem deve permanecer como estava. Abra um modal ou
-   inicie uma gravação durante um gesto e confira que o movimento é cancelado.
+2. Pegue Peso e Altura fechando uma pinça sobre cada cartão, uma medida por mão.
+   Cruze as mãos, retire uma brevemente e traga-a de volta perto do cartão.
+   Solte no espaço livre para organizar ou sobre uma linha de destino para propor a posição.
+   A perda de rastreamento congela o cartão. Se a retomada for incerta, abra a mão e faça nova pinça.
+3. Proponha as duas medidas na mesma seção, confira a ordem em **Revisar posições**
+   e corrija uma proposta arrastando o cartão novamente ou escolhendo **Retirar proposta**.
+   Desative e reative a câmera para conferir a organização. Confirme pelo botão **Aplicar posições**
+   ou pela instrução de voz “Studio, aplicar posições”. O conjunto é salvo em uma operação.
 4. Repita em um trabalho temporário e em um modelo importado. Baixe o JSON
    importado e confira os IDs, tokens, fórmulas e componentes auxiliares.
    Use **Desfazer** nos fluxos com histórico.

@@ -62,6 +62,22 @@ public static class StudioDocumentEditor
                 var source = doc.Secoes.FirstOrDefault(s => s.Itens.Any(i => i.Id == itemId)) ?? throw new StudioException(400, "Campo não encontrado.");
                 var item = source.Itens.First(i => i.Id == itemId); source.Itens.Remove(item);
                 target.Itens.Insert(Math.Clamp(p.GetProperty("position").GetInt32(), 0, target.Itens.Count), item); break;
+            case "applyPositions":
+                var positions = p.GetProperty("moves").Deserialize<MeasurePosition[]>(Json);
+                if (positions is null || positions.Length is < 1 or > 500 || positions.Any(m => m is null || string.IsNullOrEmpty(m.SourceId) || string.IsNullOrEmpty(m.SectionId)) || positions.Select(m => m.SourceId).Distinct().Count() != positions.Length)
+                    throw new StudioException(400, "Posições inválidas.");
+                foreach (var move in positions)
+                {
+                    bool Matches(string id, StudioImportedElement? imported, string key) => id == key || imported?.Properties["id"]?.ToString() == key;
+                    var destination = doc.Secoes.SingleOrDefault(s => Matches(s.Id, s.Imported, move.SectionId))
+                        ?? throw new StudioException(409, "Seção de destino indisponível.");
+                    var sourceItem = doc.Secoes.SelectMany(s => s.Itens).SingleOrDefault(i => Matches(i.Id, i.Imported, move.SourceId))
+                        ?? throw new StudioException(409, "Medida indisponível.");
+                    var anchor = move.BeforeItemId is null ? null : destination.Itens.SingleOrDefault(i => Matches(i.Id, i.Imported, move.BeforeItemId))?.Id
+                        ?? throw new StudioException(409, "A posição de destino mudou.");
+                    MoveItems(doc, destination, JsonSerializer.SerializeToElement(new { itemIds = new[] { sourceItem.Id }, beforeItemId = anchor }));
+                }
+                break;
             case "moveItems":
                 MoveItems(doc, Section(), p);
                 break;

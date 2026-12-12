@@ -50,6 +50,7 @@ function requestNormality(text:string){
 }
 function chooseNormalTarget(id:string){const text=normalSpeech.value;normalSpeech.value='';void openNormality(id,text)}
 function applySteps(){
+  if (isStudioPositionCommand(props.transcript)) { gestureControls.value?.confirmPositions(); return }
   if(props.normalities && isNormalityInstruction(props.transcript))requestNormality(props.transcript)
   else emit('apply', voiceSelection.value)
 }
@@ -57,7 +58,7 @@ const pane=ref<{stop:()=>Promise<void>;start:()=>Promise<void>;listening:boolean
 const models=ref<{codModelo:number;nome:string}[]>([]),model=ref<number|null>(null)
 const column=ref(1),lastBlocked=ref('')
 const manualMessage = ref('')
-const pendingManual=ref<{commandId:string;expectedHash:string;expectedRevision?:number;normality?:StudioNormality|null;codVariavel?:number;operation:string;itemIds:string[];sectionId?:string;beforeItemId?:string|null}|null>(null)
+const pendingManual=ref<{commandId:string;expectedHash:string;expectedRevision?:number;normality?:StudioNormality|null;codVariavel?:number;moves?:MeasureMove[];operation:string;itemIds:string[];sectionId?:string;beforeItemId?:string|null}|null>(null)
 const choice=ref<{token:string;revision:number;candidates:StudioVariable[];sections:StudioSection[]}|null>(null)
 const choiceSection=ref<string|null>(null),choiceBusy=ref(false),choiceError=ref('')
 const choiceRequest=ref<{token:string;codVariavel:number;sectionId:string;commandId:string}|null>(null)
@@ -94,6 +95,8 @@ watch(() => store.camposScriptJson, () => {
   const section = sections.find(s => s.id === selection.sectionId)
   if (!section || (selection.itemId && !section.items.some(item => item.id === selection.itemId))) gestureSelection.value = null
 })
+const gestureControls = ref<{ confirmPositions: () => void } | null>(null)
+function confirmGesturePositions() { gestureControls.value?.confirmPositions() }
 const gestureModel = ref<HTMLElement | null>(null)
 const voiceSelection = computed(() => ({
   revision: store.revision,
@@ -150,6 +153,17 @@ async function remove(sourceId: string) {
   const result = await useStudioSwal().confirm('Remover medida?', 'A medida será removida deste modelo.')
   if (result.isConfirmed) await manual(sourceId)
 }
+async function applyPositions(moves: MeasureMove[]) {
+  if (moveDisabled.value) return false
+  const resume = pane.value?.listening
+  const wake = pane.value?.wakeState === 'waiting'
+  await manual(null, 'applyPositions', undefined, moves)
+  if (resume && !error.value) {
+    if (wake) await pane.value?.enableWake()
+    else await pane.value?.start()
+  }
+  return !error.value && !pendingManual.value
+}
 async function moveMeasure(value: MeasureMove | MeasureGroupMove) {
   if (moveDisabled.value) return
   const grouped = 'itemIds' in value
@@ -166,7 +180,7 @@ async function moveMeasure(value: MeasureMove | MeasureGroupMove) {
     else await pane.value?.start()
   }
 }
-async function manual(source: string | string[] | null, operation = 'remove', target?: {sectionId: string; beforeItemId: string | null}) {
+async function manual(source: string | string[] | null, operation = 'remove', target?: {sectionId: string; beforeItemId: string | null}, moves?: MeasureMove[]) {
   if(creating.value||props.busy||props.listening||!store.sessionId)return
   creating.value=true;error.value=''
   try{
@@ -179,7 +193,7 @@ async function manual(source: string | string[] | null, operation = 'remove', ta
       const itemIds = sources.map(id => latest.dependencies?.find(n => n.sourceId === id || n.itemId === id)?.itemId)
       if ((operation === 'remove' || operation === 'move') && (!itemIds.length || itemIds.some(id => !id)))
         throw new Error('Não foi possível identificar todas as medidas. Confira o modelo e tente novamente.')
-      pendingManual.value={commandId:crypto.randomUUID(),expectedHash:latest.documentHash!,operation,itemIds:itemIds.filter((id): id is string => !!id),...(target?{sectionId:target.sectionId,beforeItemId:target.beforeItemId}:{})}
+      pendingManual.value={commandId:crypto.randomUUID(),expectedHash:latest.documentHash!,operation,moves,itemIds:itemIds.filter((id): id is string => !!id),...(target?{sectionId:target.sectionId,beforeItemId:target.beforeItemId}:{})}
     }
     const request = pendingManual.value
     const response=await api.post<VoiceSessionResponse>(`/api/voice/sessions/${store.sessionId}/manual`,request)
@@ -238,8 +252,8 @@ defineExpose({locate, receiveChoice})
         </div>
       </section>
       <aside class="voice-workspace-assistant space-y-4 rounded-xl border border-ds-divider bg-ds-surface-elevated p-3" aria-label="Assistente de voz">
-        <StudioGestureControls v-if="gesturesEnabled && !sourceOpen" :key="store.sessionId" :model="gestureModel" :revision="store.camposScriptJson" :suspended="gesturesSuspended" :pinch-suspended="voiceMutating || listening" @select="gestureSelection = $event" @move="moveMeasure" />
-        <StudioRealtimeVoicePanel v-if="mode === 'continuous'" :key="store.sessionId" ref="pane" @temporary-change="notifyVoiceChange" @normality="requestNormality" friendly :audio-suspended="creating || !!normalEdit || !!normalSpeech" :item-name="normalTargets.find(item => item.id === voiceSelection.itemId)?.name" :section-name="snapshot(store.camposScript.camposScript).find(section => section.id === voiceSelection.sectionId)?.name" :context="voiceSelection" @mutating="voiceMutating = $event" :awaiting-choice="!!choice"
+        <StudioGestureControls ref="gestureControls" :apply-positions="applyPositions" v-if="gesturesEnabled && !sourceOpen" :key="store.sessionId" :model="gestureModel" :revision="store.camposScriptJson" :suspended="gesturesSuspended" :pinch-suspended="voiceMutating || listening" @select="gestureSelection = $event" />
+        <StudioRealtimeVoicePanel :confirm-positions="confirmGesturePositions" v-if="mode === 'continuous'" :key="store.sessionId" ref="pane" @temporary-change="notifyVoiceChange" @normality="requestNormality" friendly :audio-suspended="creating || !!normalEdit || !!normalSpeech" :item-name="normalTargets.find(item => item.id === voiceSelection.itemId)?.name" :section-name="snapshot(store.camposScript.camposScript).find(section => section.id === voiceSelection.sectionId)?.name" :context="voiceSelection" @mutating="voiceMutating = $event" :awaiting-choice="!!choice"
           @choice="receiveChoice" @active="value => { active = value; if (value) editing() }" @blocked="emit('blocked', $event)" @fallback="switchMode('steps')" />
         <StudioDsCard v-else title="Assistente de voz">
           <StudioVoiceStepControls :model-value="transcript" :listening="listening" :supported="speechSupported" :busy="busy" :applying="applying"

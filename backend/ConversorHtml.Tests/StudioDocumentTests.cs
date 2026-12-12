@@ -47,6 +47,23 @@ public class StudioDocumentTests
     }
 
     [Fact]
+    public void GesturePositionsPreserveReviewedOrderAndRejectPartialApplication()
+    {
+        var doc = WithSection();
+        doc = StudioDocumentEditor.Apply(doc, Command("addMeasures", new { sectionId = doc.Secoes[0].Id, ids = new[] { 2 } }), Catalog);
+        doc = StudioDocumentEditor.Apply(doc, Command("createSection", new { name = "Destino", column = 2 }), Catalog);
+        var source = doc.Secoes[0];
+        var target = doc.Secoes[1];
+        var moves = source.Itens.Select(i => new MeasurePosition(i.Id, target.Id, null)).Reverse().ToArray();
+        var after = StudioDocumentEditor.Apply(doc, Command("applyPositions", new { moves }), Catalog);
+        Assert.Equal(moves.Select(m => m.SourceId), after.Secoes[1].Itens.Select(i => i.Id));
+        moves[1] = moves[1] with { BeforeItemId = "ausente" };
+        Assert.Throws<StudioException>(() => StudioDocumentEditor.Apply(doc, Command("applyPositions", new { moves }), Catalog));
+        Assert.Empty(target.Itens);
+        Assert.Equal(2, source.Itens.Count);
+    }
+
+    [Fact]
     public void UndoAndRedoPreserveUnrelatedLaterEdits()
     {
         var before = WithSection();

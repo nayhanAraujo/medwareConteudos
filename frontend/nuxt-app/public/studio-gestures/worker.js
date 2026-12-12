@@ -9,7 +9,7 @@ self.onmessage = async ({ data }) => {
       landmarker = await HandLandmarker.createFromOptions(files, {
         baseOptions: { modelAssetPath: data.model },
         runningMode: 'VIDEO',
-        numHands: 1
+        numHands: 2
       })
       self.postMessage({ type: 'ready' })
       return
@@ -18,7 +18,7 @@ self.onmessage = async ({ data }) => {
     const { frame, timestamp } = data
     try {
       const result = landmarker.detectForVideo(frame, timestamp)
-      self.postMessage({ type: 'frame', hand: result.landmarks[0] ?? null, timestamp, aspect: frame.width / frame.height })
+      self.postMessage({ type: 'frame', hands: result.landmarks.map((points, index) => ({ points, side: result.handedness[index]?.[0]?.categoryName, confidence: result.handedness[index]?.[0]?.score ?? 0 })), timestamp, aspect: frame.width / frame.height })
     } finally {
       frame.close()
     }

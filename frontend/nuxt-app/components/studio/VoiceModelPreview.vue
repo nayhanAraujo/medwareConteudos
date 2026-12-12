@@ -104,7 +104,7 @@ const grouped = computed(() => {
             :key="`${field.nome}-${fi}`"
             :data-source-id="field.id" tabindex="-1"
             :data-gesture-select="movable && field.id != null ? section.id : null"
-            :data-gesture-select-item="field.id"
+            :data-gesture-label="field.descricao || field.nome" :data-gesture-select-item="field.id"
             :data-gesture-section="movable && field.id != null ? section.id : null"
             :data-gesture-item="movable && section.id ? field.id : null"
             :data-gesture-next="section.fields[fi + 1]?.id"

@@ -5,6 +5,7 @@ public sealed record StudioImportedElement(int Position, System.Text.Json.Nodes.
 public sealed record StudioJsonData(System.Text.Json.Nodes.JsonObject Root, List<StudioImportedElement> Components, string FileName);
 public sealed record StudioItem(string Id, int? CodVariavel, string? Descricao = null, bool ExibirGrafico = false, string? NormalidadeOverride = null, StudioImportedElement? Imported = null, StudioNormality? Normality = null);
 public sealed record StudioSection(string Id, string Nome, int Coluna, List<StudioItem> Itens, int? CodSecao = null, StudioImportedElement? Imported = null);
+public sealed record MeasurePosition(string SourceId, string SectionId, string? BeforeItemId);
 public sealed record StudioDocument(string Nome, List<StudioSection> Secoes, int? ModeloOrigem = null, long? VersaoOrigem = null, StudioJsonData? ImportedJson = null);
 public sealed record DraftView(string Id, long Revision, bool Archived, StudioDocument Document, DateTime UpdatedAt);
 public sealed record DraftCommand(string CommandId, long ExpectedRevision, string Type, System.Text.Json.JsonElement Payload, string? Group = null, string Source = "manual");

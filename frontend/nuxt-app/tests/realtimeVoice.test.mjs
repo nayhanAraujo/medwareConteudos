@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { stripTypeScriptTypes } from 'node:module'
 import test from 'node:test'
-import { ref } from 'vue'
+import { ref, nextTick, watch } from 'vue'
+import { isStudioPositionCommand } from '../utils/isStudioPositionCommand.ts'
 import { isWakePhraseOnly } from '../utils/studioWakeMatch.ts'
 import { bufferWakeFrame, studioMicLevel, wakePcm16 } from '../utils/studioWakeAudio.ts'
 
@@ -25,7 +26,7 @@ function fixture(options, wake = false, loadFails = false, clock = {}) {
     }
   }
   const deps = {
-    ...clock,
+    ...clock, watch, nextTick, isStudioPositionCommand,
     ref, useRuntimeConfig: () => ({ public: { apiBase: '/api-dotnet', studioWakeEnabled:wake,
       studioWakeModel:'/test.tar.gz' } }), useAuthStore: () => ({ token: 'test-token' }),
     useVoiceSessionStore: () => store, onMounted() {}, onBeforeUnmount() {}, HttpTransportType: { WebSockets: 1 }, LogLevel: { None: 6 },
@@ -267,5 +268,24 @@ test('explicit confirmation sends the exact proposal and revision', async () => 
   f.events.get('SaveProposed')({ sessionId: 'draft-1', revision: 0, proposalId: 'p1', modeloId: 12, nome: 'Laudo' })
   await f.client.confirmSave()
   assert.deepEqual(f.calls.at(-1), { name: 'ConfirmSave', value: { sessionId: 'draft-1', revision: 0, proposalId: 'p1' } })
+  await f.client.stop()
+})
+
+test('the complete Studio command confirms positions once after the speech turn settles', async () => {
+  let applied = 0
+  const f = fixture({confirmPositions:()=>applied++})
+  await f.client.start()
+  const speech = speaking => f.events.get('SpeechState')({sessionId:'draft-1',speaking})
+  speech(true)
+  speech(false)
+  f.events.get('Transcript')({sessionId:'draft-1',text:'Studio, aplicar posições.'})
+  assert.equal(applied,0)
+  f.events.get('TurnSettled')({sessionId:'draft-1'})
+  await nextTick()
+  await nextTick()
+  assert.equal(applied,1)
+  f.events.get('Transcript')({sessionId:'draft-1',text:'Escreva Studio, aplicar posições.'})
+  await nextTick()
+  assert.equal(applied,1)
   await f.client.stop()
 })
