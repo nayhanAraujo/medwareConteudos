@@ -15,6 +15,45 @@ export function projectGestureOrder<T extends Section>(sections: T[], moves: Mea
 }
 
 type Box = { node: HTMLElement; id?: string; section: string; x: number; y: number; width: number; height: number }
+
+// The server accepts each source only once. Rebuild anchors if a previous
+// destination was itself picked up again and moved to another section.
+export function stageGestureMove(sections: Section[], pending: MeasureMove[], move: MeasureMove) {
+  const target = projectGestureOrder(sections, [...pending, move])
+  if (!target) return null
+  const next = [...pending.filter(m => m.sourceId !== move.sourceId), move]
+  const matches = (moves: MeasureMove[]) => {
+    const result = projectGestureOrder(sections, moves)
+    return result && result.every((s,i) => s.items.every((id,j) => target[i]?.items[j] === id) && s.items.length === target[i]?.items.length)
+  }
+  if (matches([])) return []
+  if (matches(next)) return next
+  const moved = new Set(next.map(m => m.sourceId))
+  const rebuilt: MeasureMove[] = []
+  for (const section of target) {
+    let beforeItemId: string | null = null
+    for (const id of [...section.items].reverse()) {
+      if (moved.has(id)) rebuilt.push({ sourceId: id, sectionId: section.id, beforeItemId })
+      beforeItemId = id
+    }
+  }
+  return matches(rebuilt) ? rebuilt : null
+}
+
+export function magneticTarget<T extends Pick<Box,'x'|'y'|'width'|'height'|'node'>>(boxes: T[], point: GesturePoint, previous?: HTMLElement | null) {
+  let best: T | undefined
+  let score = Infinity
+  for (const b of boxes) {
+    const dx = Math.max(b.x-point.x, point.x-b.x-b.width, 0)
+    const dy = Math.max(b.y-point.y, point.y-b.y-b.height, 0)
+    const distance = Math.hypot(dx, dy) - (b.node === previous ? 6 : 0)
+    if (distance <= 12 && distance < score) {
+      best = b
+      score = distance
+    }
+  }
+  return best
+}
 export function createGestureLayout() {
   let boxes: Box[] = []
   let targets: Box[] = []
@@ -28,7 +67,7 @@ export function createGestureLayout() {
     for (const {node} of boxes) {
       node.style.removeProperty('translate')
       if (resetSpacing) node.style.removeProperty('margin-bottom')
-      node.classList.remove('gesture-held','gesture-docked')
+      node.classList.remove('gesture-held','gesture-docked','gesture-parked')
     }
     moved.clear()
     for (const node of highlighted) node.classList.remove('gesture-hover')
@@ -85,13 +124,13 @@ export function createGestureLayout() {
     }
     return result
   }
-  function update(committed: Section[], preview: Section[], held: string[], docked: string[]) {
+  function update(committed: Section[], preview: Section[], held: string[], docked: string[], parked: string[]) {
     targets = slots(committed)
     const projected = slots(preview)
     for (const b of projected) {
       const origin = boxes.find(o=>o.node===b.node)!
       const offset = (b.x-origin.x)+'px '+(b.y-origin.y)+'px'
-      if (moved.get(b.node)!==offset) {
+      if (!held.includes(b.id ?? '') && moved.get(b.node)!==offset) {
         b.node.style.translate = offset
         moved.set(b.node,offset)
       }
@@ -104,11 +143,20 @@ export function createGestureLayout() {
         }
       }
       b.node.classList.toggle('gesture-held',!!b.id && held.includes(b.id))
+      b.node.classList.toggle('gesture-parked',!!b.id && parked.includes(b.id) && !held.includes(b.id))
       b.node.classList.toggle('gesture-docked',!!b.id && docked.includes(b.id))
     }
     return projected
   }
-  function hit(p: GesturePoint) {
+  function lift(id: string, point: GesturePoint) {
+    const origin = boxes.find(b => b.id === id)
+    if (!origin) return
+    const offset = (point.x-origin.x)+'px '+(point.y-origin.y)+'px'
+    origin.node.style.translate = offset
+    moved.set(origin.node, offset)
+  }
+  function hit(p: GesturePoint, previous?: HTMLElement | null) {
+    if (previous !== undefined) return magneticTarget(targets, p, previous)
     return targets.find(b=>p.x>=b.x && p.x<b.x+b.width && p.y>=b.y && p.y<b.y+b.height+3)
   }
   function hover(ids: string[]) {
@@ -124,5 +172,5 @@ export function createGestureLayout() {
       highlighted.add(node)
     }
   }
-  return { attach, invalidate, measure, update, hit, hover }
+  return { attach, invalidate, measure, update, hit, hover, lift }
 }

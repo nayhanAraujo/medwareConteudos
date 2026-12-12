@@ -7,3 +7,5 @@
 - 11/12/2026 — O editor guiado por etapas aceita “Olá, assistente” para ditar e “Aplicar alteração” como fala separada para confirmar pelo botão existente. Fluxo e permissão do microfone no [manual de voz](docs/STUDIO_VOZ_GUIADO.md#ditado-por-etapas-com-palavra-de-ativação). Pendente homologação com microfone real.
 
 - 11/12/2026 — A prévia dos gestos projeta as linhas nas colunas e compartilha a ordem com a revisão. O ✓ verde indica encaixe proposto. Aceite com webcam e medição a 60 FPS pendentes. Ver [manual de voz](docs/STUDIO_VOZ_GUIADO.md#arraste-holográfico-nas-colunas).
+
+- 12/12/2026 — No Studio Voz, a linha acompanha a pinça e o encaixe mantém o destino filtrado. A área de apoio substitui os cartões soltos sobre o modelo. O ✓ indica prévia, com desfazer antes da aplicação em lote. Testes focados e simulação no Chrome nos dois temas passaram. Pendentes câmera, microfone e 60 FPS em sessão real. Ver [manual de voz](docs/STUDIO_VOZ_GUIADO.md#arraste-holográfico-nas-colunas).

@@ -1,4 +1,4 @@
-import { projectGestureOrder } from '../utils/studioGestureLayout.ts'
+import { projectGestureOrder, magneticTarget, stageGestureMove } from '../utils/studioGestureLayout.ts'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { stripTypeScriptTypes } from 'node:module'
@@ -181,9 +181,9 @@ test('two pinches retain independent ownership and release only stages a batch',
     const node = drop ? rows[2] : rows[p.x<500?0:1]
     return {node,id:node.dataset.gestureItem,section:node.dataset.gestureSection,x:p.x-8,y:p.y-8,width:100,height:20}
   }
-  const api = {projectGestureOrder,createGestureLayout:()=>({hit,invalidate(){}}),defineProps:()=>props,defineExpose:()=>{},ref,reactive,computed,watch:()=>{},onBeforeUnmount:()=>{},createPinch,pinchRatio,resolveMeasureMove,trackingGapMs,dropAfterMidpoint,filterGestureCursor,innerWidth:1000,innerHeight:800,
+  const api = {stageGestureMove,projectGestureOrder,createGestureLayout:()=>({hit,invalidate(){}}),defineProps:()=>props,defineExpose:()=>{},ref,reactive,computed,watch:()=>{},onBeforeUnmount:()=>{},createPinch,pinchRatio,resolveMeasureMove,trackingGapMs,dropAfterMidpoint,filterGestureCursor,innerWidth:1000,innerHeight:800,
     document:{elementsFromPoint:x=>[drop?rows[2]:rows[x<500?0:1]]}}
-  const board = new Function(...Object.keys(api),script+'\nrefresh();return {sample,tracks,pending,review,confirmPositions}')(...Object.values(api))
+  const board = new Function(...Object.keys(api),script+'\nrefresh();return {sample,tracks,pending,review,confirmPositions,undo,trackingLost,freeze,stage}')(...Object.values(api))
   function hand(side,ratio) {
     const x = side==='Left'?0.7:0.3
     const points = Array.from({length:21},()=>({x,y:0.5,z:0}))
@@ -199,11 +199,43 @@ test('two pinches retain independent ownership and release only stages a batch',
   assert.equal(board.pending.value.length,0)
   both(0.1,320)
   drop=true
+  both(0.1,340)
+  drop=false // opening the pinch moves both raw fingertips back across the boundary
   both(0.7,350);both(0.7,460)
   assert.deepEqual(calls,[])
   assert.deepEqual(board.review.value[0].items,['peso','altura'])
+  const last = board.pending.value[1]
+  board.undo()
+  assert.deepEqual(board.review.value[0].items,['peso'])
+  board.stage([...board.pending.value,last])
   await board.confirmPositions()
   assert.deepEqual(calls[0].map(m=>m.sourceId),['peso','altura'])
+  both(0.1,500);both(0.1,620)
+  board.trackingLost()
+  assert.equal(board.tracks.Left.interrupted,true)
+  assert.equal(board.tracks.Left.held,'peso')
+  both(0.7,700);both(0.7,820)
+  assert.equal(board.pending.value.length,0)
+  board.freeze()
+  assert.equal(board.tracks.Left.held,'')
+})
+
+test('magnetismo tolera oscilações na borda e deixa o espaço livre disponível', () => {
+  const a={node:{},x:10,y:10,width:180,height:50}
+  const b={...a,node:{},y:66}
+  assert.equal(magneticTarget([a,b],{x:194,y:62}),a)
+  assert.equal(magneticTarget([a,b],{x:50,y:66},a.node),a)
+  assert.equal(magneticTarget([a,b],{x:50,y:75},a.node),b)
+  assert.equal(magneticTarget([a,b],{x:230,y:70}),undefined)
+})
+
+test('mover uma âncora novamente mantém a ordem e uma operação por medida', () => {
+  const base = [{id:'a',items:['peso','altura','tronco']},{id:'b',items:[]}]
+  const prior = [{sourceId:'peso',sectionId:'b',beforeItemId:null},{sourceId:'altura',sectionId:'b',beforeItemId:'peso'}]
+  const next = stageGestureMove(base,prior,{sourceId:'peso',sectionId:'a',beforeItemId:null})
+  assert.equal(new Set(next.map(m=>m.sourceId)).size,next.length)
+  assert.deepEqual(projectGestureOrder(base,next),[{id:'a',items:['tronco','peso']},{id:'b',items:['altura']}])
+  assert.deepEqual(stageGestureMove(base,prior.slice(0,1),{sourceId:'peso',sectionId:'a',beforeItemId:'altura'}),[])
 })
 test('revisão e encaixe usam a mesma ordem, incluindo seção vazia e correção', () => {
   const sections = [{id:'a',items:['peso','altura','tronco']},{id:'b',items:[]}]

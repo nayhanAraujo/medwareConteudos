@@ -140,16 +140,27 @@ function render() {
   lastRender = now
   if (blocked()) {
     reset()
+    board.value?.animate(now,elapsed)
     return
   }
-  if (lastResult && now - lastResult > trackingGapMs) reset()
+  if (lastResult && now - lastResult > trackingGapMs) {
+    board.value?.trackingLost()
+    resetNavigation()
+    cursor.value = null
+    lastResult = 0
+  }
   board.value?.animate(now,elapsed)
   if (scrolling.value && scrollSpeed) scrollModel(scrollSpeed * elapsed / 1000)
   if (board.value?.dragPoint) {
-    const y = board.value.dragPoint.y
-    const edge = 64
-    if (y < edge) window.scrollBy(0, -Math.ceil((edge - y) / 16))
-    else if (y > window.innerHeight - edge) window.scrollBy(0, Math.ceil((y - window.innerHeight + edge) / 16))
+    const {x,y} = board.value.dragPoint
+    const rect = props.model?.getBoundingClientRect()
+    if (rect && x>=rect.left && x<=rect.right) {
+      const top = Math.max(0,rect.top)
+      const bottom = Math.min(innerHeight,rect.bottom)
+      const edge = 64
+      const speed = Math.max(0,1-(bottom-y)/edge) - Math.max(0,1-(y-top)/edge)
+      if (speed) scrollModel(Math.min(1,Math.max(-1,speed))*elapsed*0.36)
+    }
   }
   const currentVideo = video.value
   const currentWorker = worker
@@ -229,11 +240,12 @@ async function start() {
           palmSize.value = hand ? Math.hypot((hand[0]!.x-hand[9]!.x)*data.aspect, hand[0]!.y-hand[9]!.y) : 0
           if (hand && data.hands.length === 1 && !board.value?.dragging) {
             const tip = hand[8]!
-            cursor.value = { x:(1-tip.x)*innerWidth, y:tip.y*innerHeight }
-            updateNavigation(hand, data.aspect, pinchRatio(hand,data.aspect), data.timestamp, { x:(1-tip.x)*innerWidth, y:tip.y*innerHeight })
+            cursor.value = board.value?.navigationPoint ?? { x:(1-tip.x)*innerWidth, y:tip.y*innerHeight }
+            updateNavigation(hand, data.aspect, pinchRatio(hand,data.aspect), data.timestamp, cursor.value)
           } else { cursor.value = null; outline.value = null; resetNavigation() }
         }
-        else reset()
+        else if (blocked()) reset()
+        else board.value?.trackingLost()
       } else {
         fail('Não foi possível iniciar ou continuar o reconhecimento de mãos.')
       }
@@ -323,7 +335,9 @@ onBeforeUnmount(() => {
         <li>Mantenha o indicador sobre a medida até aparecer “Selecionada” na linha. Depois, diga “Mova esta medida…”</li>
         <li>Para selecionar uma seção, mantenha o indicador sobre o título.</li>
         <li>Abra a palma sobre o modelo, aguarde a ativação e mova a mão para cima ou para baixo para rolar.</li>
-        <li>Feche uma pinça sobre cada cartão. Solte no espaço livre para organizar ou sobre uma seção para propor a posição. Use Esc para cancelar.</li>
+        <li>Feche a pinça sobre uma medida e solte na vaga destacada. O ✓ confirma a prévia. Use Aplicar posições para gravar o conjunto.</li>
+        <li>Solte no espaço livre para colocar na área de apoio. Pegue novamente com qualquer mão ou clique no cartão para retornar à lista.</li>
+        <li>Se perder o rastreamento, abra a mão e faça nova pinça sobre o cartão. Esc cancela o arraste.</li>
       </ul>
     </details>
     <p v-if="error" role="alert" class="text-ds-danger">{{ error }}</p>

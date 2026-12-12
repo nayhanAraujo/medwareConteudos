@@ -42,12 +42,16 @@ export function framingHint(bounds: HandBounds | null, palmSize: number, zoom: n
 }
 
 export function filterGestureCursor(
-  previous: GesturePoint | null, next: GesturePoint, precision: boolean, grabbed: boolean, viewport: GesturePoint
+  previous: GesturePoint | null, next: GesturePoint, precision: boolean, grabbed: boolean, viewport: GesturePoint,
+  elapsedMs = 33
 ): GesturePoint {
   if (!previous) return next
-  const alpha = precision ? (grabbed ? 0.12 : 0.16) : 0.24
   const dx = next.x - previous.x
   const dy = next.y - previous.y
+  const distance = Math.hypot(dx, dy)
+  const base = precision ? (grabbed ? 0.12 : 0.16) : 0.24
+  const gain = Math.min(1, Math.max(0, (distance - 100) / 180))
+  const alpha = 1 - (1 - base - gain * (precision ? 0.36 : 0.48)) ** (Math.max(12, Math.min(80, elapsedMs)) / 33)
   const withinDeadZone = precision && Math.hypot(dx, dy) <= 4
   const axis = (current: number, delta: number, raw: number, size: number) => {
     if (precision && (raw === 0 || raw === size - 1) && Math.abs(delta) <= 4) return raw

@@ -91,7 +91,7 @@ o WASM. [Modelo oficial](https://developers.google.com/edge/mediapipe/solutions/
    Solte no espaço livre para organizar ou sobre uma linha de destino para propor a posição.
    A perda de rastreamento congela o cartão. Se a retomada for incerta, abra a mão e faça nova pinça.
 3. Proponha as duas medidas na mesma seção, confira a ordem em **Revisar posições**
-   e corrija uma proposta arrastando o cartão novamente ou escolhendo **Retirar proposta**.
+   em **Ver detalhes** e corrija uma proposta arrastando o cartão novamente ou escolhendo **Desfazer última**.
    Desative e reative a câmera para conferir a organização. Confirme pelo botão **Aplicar posições**
    ou pela instrução de voz “Studio, aplicar posições”. O conjunto é salvo em uma operação.
 4. Repita em um trabalho temporário e em um modelo importado. Baixe o JSON
@@ -280,7 +280,25 @@ Com a câmera ativa, aponte para a linha e feche a pinça. O cartão mantém o p
 de captura e mostra a unidade da medida. As linhas vizinhas abrem espaço para
 o encaixe indicado pelo contorno tracejado. Ao soltar em um destino válido, o
 ✓ verde indica a posição na prévia. **Aplicar posições** confirma a revisão.
-Cada mão pode segurar uma medida. Soltar fora das colunas estaciona o cartão.
+Cada mão pode segurar uma medida. A linha original acompanha a mão, com os
+controles secundários ocultos. A vaga usa a posição filtrada, com tolerância
+nas bordas. Ao abrir a pinça, a proposta mantém a vaga sinalizada.
+Se o rastreamento se perder, abra a mão e feche a pinça sobre a linha parada
+para continuar ou pressione Esc para cancelar a captura.
+
+Soltar no espaço livre reúne cartões em **Medidas em organização** dentro
+do painel do modelo. A posição na lista continua valendo até um novo encaixe.
+Pegue o cartão com qualquer mão ou clique nele para voltar à lista. Pausar
+a câmera mantém a organização no trabalho aberto. A revisão mostra apenas
+as medidas movidas e permite desfazer a última proposta ou descartar o lote.
+Uma mudança de revisão invalida as propostas anteriores.
+
+Em 12/12/2026, no Chrome headless com movimentos simulados, os dois temas
+passaram no teste de captura, interrupção, retomada, encaixe em outra seção,
+confirmação simulada e retorno da área de apoio. Em 120 intervalos por tema,
+a mediana foi 31,2 ms, igual ao controle sem atualizar o gesto. O percentil
+95 foi 31,7 ms no claro e 31,6 ms no escuro. Validar novamente com câmera,
+microfone e monitor de 60 Hz nos dois fluxos autenticados.
 
 Verificação local em 11/12/2026 com Chrome 158 headless no Windows e adaptadores
 Radeon RX550/550 e Microsoft Remote Display Adapter identificados pelo sistema.
