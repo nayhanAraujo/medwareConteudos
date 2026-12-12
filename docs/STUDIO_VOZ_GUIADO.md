@@ -273,3 +273,18 @@ Diga “Olá, assistente, mova Peso para Dados gerais”. Confira a instrução 
 diga “Aplicar alteração” separadamente. O comando aciona a mesma ação do
 botão. A escuta pausa durante a aplicação e retorna à palavra de ativação.
 **Desligar escuta** mantém o microfone desligado enquanto o painel estiver aberto.
+
+### Arraste holográfico nas colunas
+
+Com a câmera ativa, aponte para a linha e feche a pinça. O cartão mantém o ponto
+de captura e mostra a unidade da medida. As linhas vizinhas abrem espaço para
+o encaixe indicado pelo contorno tracejado. Ao soltar em um destino válido, o
+✓ verde indica a posição na prévia. **Aplicar posições** confirma a revisão.
+Cada mão pode segurar uma medida. Soltar fora das colunas estaciona o cartão.
+
+Verificação local em 11/12/2026 com Chrome 158 headless no Windows e adaptadores
+Radeon RX550/550 e Microsoft Remote Display Adapter identificados pelo sistema.
+Em painel sintético de duas colunas com 18 linhas de alturas diferentes, o
+cartão terminou antes da âncora esperada. Nos 120 intervalos entre frames a
+mediana foi 31,1 ms e o percentil 95 foi 31,6 ms. O alvo de 16,7 ms continua
+pendente de validação na sessão gráfica do usuário com câmera real.

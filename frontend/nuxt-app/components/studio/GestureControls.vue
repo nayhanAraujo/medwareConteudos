@@ -143,6 +143,7 @@ function render() {
     return
   }
   if (lastResult && now - lastResult > trackingGapMs) reset()
+  board.value?.animate(now,elapsed)
   if (scrolling.value && scrollSpeed) scrollModel(scrollSpeed * elapsed / 1000)
   if (board.value?.dragPoint) {
     const y = board.value.dragPoint.y

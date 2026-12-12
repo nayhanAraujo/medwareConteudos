@@ -1,3 +1,4 @@
+import { projectGestureOrder } from '../utils/studioGestureLayout.ts'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { stripTypeScriptTypes } from 'node:module'
@@ -176,7 +177,11 @@ test('two pinches retain independent ownership and release only stages a batch',
   const model = {querySelectorAll:selector=>selector==='[data-gesture-section]'?rows:[], contains:el=>rows.includes(el)}
   const calls = []
   const props = {model,active:true,precision:false,disabled:false,applyPositions:async moves=>{calls.push(moves);return true}}
-  const api = {defineProps:()=>props,defineExpose:()=>{},ref,reactive,computed,watch:()=>{},onBeforeUnmount:()=>{},createPinch,pinchRatio,resolveMeasureMove,trackingGapMs,dropAfterMidpoint,filterGestureCursor,innerWidth:1000,innerHeight:800,
+  const hit = p => {
+    const node = drop ? rows[2] : rows[p.x<500?0:1]
+    return {node,id:node.dataset.gestureItem,section:node.dataset.gestureSection,x:p.x-8,y:p.y-8,width:100,height:20}
+  }
+  const api = {projectGestureOrder,createGestureLayout:()=>({hit,invalidate(){}}),defineProps:()=>props,defineExpose:()=>{},ref,reactive,computed,watch:()=>{},onBeforeUnmount:()=>{},createPinch,pinchRatio,resolveMeasureMove,trackingGapMs,dropAfterMidpoint,filterGestureCursor,innerWidth:1000,innerHeight:800,
     document:{elementsFromPoint:x=>[drop?rows[2]:rows[x<500?0:1]]}}
   const board = new Function(...Object.keys(api),script+'\nrefresh();return {sample,tracks,pending,review,confirmPositions}')(...Object.values(api))
   function hand(side,ratio) {
@@ -199,4 +204,11 @@ test('two pinches retain independent ownership and release only stages a batch',
   assert.deepEqual(board.review.value[0].items,['peso','altura'])
   await board.confirmPositions()
   assert.deepEqual(calls[0].map(m=>m.sourceId),['peso','altura'])
+})
+test('revisão e encaixe usam a mesma ordem, incluindo seção vazia e correção', () => {
+  const sections = [{id:'a',items:['peso','altura','tronco']},{id:'b',items:[]}]
+  const moves = ['tronco','peso'].map(sourceId=>({sourceId,sectionId:'b',beforeItemId:null}))
+  assert.deepEqual(projectGestureOrder(sections,moves),[{id:'a',items:['altura']},{id:'b',items:['tronco','peso']}])
+  assert.equal(projectGestureOrder(sections,[{sourceId:'peso',sectionId:'b',beforeItemId:'altura'}]),null)
+  assert.deepEqual(sections[0].items,['peso','altura','tronco'])
 })
