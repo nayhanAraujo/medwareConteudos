@@ -1,4 +1,4 @@
-import { projectGestureOrder, magneticTarget, stageGestureMove } from '../utils/studioGestureLayout.ts'
+import { createGestureLayout, projectGestureOrder, magneticTarget, stageGestureMove } from '../utils/studioGestureLayout.ts'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { stripTypeScriptTypes } from 'node:module'
@@ -218,6 +218,59 @@ test('two pinches retain independent ownership and release only stages a batch',
   assert.equal(board.pending.value.length,0)
   board.freeze()
   assert.equal(board.tracks.Left.held,'')
+})
+
+test('prévia com altura fracionária estabiliza e não reinicia a transição ao rolar', t => {
+  const setup = {
+    window: {addEventListener(){},removeEventListener(){}},
+    ResizeObserver: class { observe(){} disconnect(){} },
+    getComputedStyle: node => ({translate:node.current ?? node.style.translate})
+  }
+  for (const [key,value] of Object.entries(setup)) {
+    const prior = Object.getOwnPropertyDescriptor(globalThis,key)
+    Object.defineProperty(globalThis,key,{value,configurable:true})
+    t.after(()=>prior ? Object.defineProperty(globalThis,key,prior) : delete globalThis[key])
+  }
+  let scroll = 0
+  const classList = {add(){},remove(){},toggle(){}}
+  function row(section,id,left,top) {
+    let margin = ''
+    const style = {
+      translate:'',
+      set marginBottom(v) { margin = v ? Number.parseFloat(v).toFixed(3)+'px' : '' },
+      get marginBottom() { return margin },
+      removeProperty(key) { if (key==='translate') this.translate=''; else margin='' }
+    }
+    return {classList,style,dataset:{gestureSection:section,gestureItem:id},
+      getBoundingClientRect(){
+        const [x,y] = (this.current ?? style.translate).split(' ').map(parseFloat)
+        return {left:left+(x||0),top:top-scroll+(y||0),width:420,height:122.1875}
+      }}
+  }
+  const peso = row('a','peso',8,100)
+  const end = row('b',undefined,448,230.1875)
+  const rows = [peso,row('a',undefined,8,230.1875),row('b','aorta',448,100),end]
+  const layout = createGestureLayout()
+  layout.attach({classList,querySelectorAll:()=>rows})
+  const order = [{id:'a',items:[]},{id:'b',items:['peso','aorta']}]
+  const update = ()=>layout.update(order,order,[],[],[])
+  layout.measure()
+  update()
+  assert.equal(end.style.marginBottom,'130.188px')
+  assert.equal(layout.measure(),true)
+  update()
+  assert.equal(layout.measure(),false)
+  scroll = 30
+  peso.current = '220px'
+  layout.invalidate()
+  layout.measure()
+  assert.equal(peso.style.translate,'440px 0px')
+  update()
+  assert.equal(peso.style.translate,'440px 0px')
+  assert.equal(layout.hit({x:460,y:75}).id,'peso')
+  layout.attach(null)
+  assert.equal(peso.style.translate,'')
+  assert.equal(end.style.marginBottom,'')
 })
 
 test('magnetismo tolera oscilações na borda e deixa o espaço livre disponível', () => {

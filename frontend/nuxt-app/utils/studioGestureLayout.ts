@@ -62,14 +62,14 @@ export function createGestureLayout() {
   let resize: ResizeObserver | undefined
   let dirty = true
   const invalidate = () => { dirty = true }
-  const moved = new Map<HTMLElement,string>()
-  function clear(resetSpacing = true) {
+  // Quantize subpixel noise from DOMRect and computed CSS during transitions.
+  const snap = (value: number) => Math.round(value * 64) / 64
+  function clear() {
     for (const {node} of boxes) {
       node.style.removeProperty('translate')
-      if (resetSpacing) node.style.removeProperty('margin-bottom')
+      if (!node.dataset.gestureItem) node.style.removeProperty('margin-bottom')
       node.classList.remove('gesture-held','gesture-docked','gesture-parked')
     }
-    moved.clear()
     for (const node of highlighted) node.classList.remove('gesture-hover')
     highlighted.clear()
   }
@@ -92,13 +92,15 @@ export function createGestureLayout() {
   }
   function measure() {
     if (!model || !dirty) return false
-    model.classList.add('gesture-measuring')
-    clear(false)
+    // Read the current animated translation without removing it. Clearing
+    // translate here would restart every pending move after a scroll/resize.
     boxes = Array.from(model.querySelectorAll<HTMLElement>('[data-gesture-section]'), node => {
       const r = node.getBoundingClientRect()
-      return {node,id:node.dataset.gestureItem,section:node.dataset.gestureSection!,x:r.left,y:r.top,width:r.width,height:r.height}
+      const [tx,ty] = node.style.translate ? getComputedStyle(node).translate.split(' ') : []
+      const x = snap(r.left - (parseFloat(tx ?? '') || 0))
+      const y = snap(r.top - (parseFloat(ty ?? '') || 0))
+      return {node,id:node.dataset.gestureItem,section:node.dataset.gestureSection!,x,y,width:r.width,height:r.height}
     })
-    model.classList.remove('gesture-measuring')
     dirty = false
     return true
   }
@@ -129,16 +131,16 @@ export function createGestureLayout() {
     const projected = slots(preview)
     for (const b of projected) {
       const origin = boxes.find(o=>o.node===b.node)!
-      const offset = (b.x-origin.x)+'px '+(b.y-origin.y)+'px'
-      if (!held.includes(b.id ?? '') && moved.get(b.node)!==offset) {
-        b.node.style.translate = offset
-        moved.set(b.node,offset)
+      const dx = snap(b.x-origin.x), dy = snap(b.y-origin.y)
+      if (!held.includes(b.id ?? '') && (dx || dy || b.node.style.translate)) {
+        b.node.style.translate = dx+'px '+dy+'px'
       }
       if (!b.id) {
-        const extra = Math.max(0,b.y-origin.y)
-        const margin = extra ? extra+'px' : ''
-        if (b.node.style.marginBottom!==margin) {
-          b.node.style.marginBottom=margin
+        // Chrome serializes e.g. 130.1875px as 130.188px. Comparing strings
+        // keeps the layout dirty forever when the row height is fractional.
+        const extra = Math.max(0,dy)
+        if (Math.abs((parseFloat(b.node.style.marginBottom) || 0) - extra) > 0.01) {
+          b.node.style.marginBottom=extra ? extra+'px' : ''
           dirty=true
         }
       }
@@ -153,7 +155,6 @@ export function createGestureLayout() {
     if (!origin) return
     const offset = (point.x-origin.x)+'px '+(point.y-origin.y)+'px'
     origin.node.style.translate = offset
-    moved.set(origin.node, offset)
   }
   function hit(p: GesturePoint, previous?: HTMLElement | null) {
     if (previous !== undefined) return magneticTarget(targets, p, previous)

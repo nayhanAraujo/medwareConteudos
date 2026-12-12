@@ -293,6 +293,11 @@ a câmera mantém a organização no trabalho aberto. A revisão mostra apenas
 as medidas movidas e permite desfazer a última proposta ou descartar o lote.
 Uma mudança de revisão invalida as propostas anteriores.
 
+Para verificar a estabilidade da prévia, mova uma medida entre colunas e
+deixe a posição pendente. Desative e reative a câmera, aguarde o encaixe e
+role a página. A linha deve permanecer no destino sem oscilar. Repita com
+zoom do navegador que produza alturas fracionárias nas linhas.
+
 Em 12/12/2026, no Chrome headless com movimentos simulados, os dois temas
 passaram no teste de captura, interrupção, retomada, encaixe em outra seção,
 confirmação simulada e retorno da área de apoio. Em 120 intervalos por tema,

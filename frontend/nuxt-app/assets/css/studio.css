@@ -580,7 +580,6 @@
   overflow-wrap: anywhere;
 }
 .gesture-tray button:focus-visible { outline: 2px solid var(--color-ds-focus); }
-.gesture-measuring [data-gesture-section] { transition: none !important; }
 @media (prefers-reduced-motion: reduce) {
   .gesture-holographic [data-gesture-section] { transition: none; }
   .gesture-holographic .gesture-held { box-shadow: none; }
