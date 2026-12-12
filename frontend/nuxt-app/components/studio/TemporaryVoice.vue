@@ -256,8 +256,8 @@ defineExpose({locate, receiveChoice})
         <StudioRealtimeVoicePanel :confirm-positions="confirmGesturePositions" v-if="mode === 'continuous'" :key="store.sessionId" ref="pane" @temporary-change="notifyVoiceChange" @normality="requestNormality" friendly :audio-suspended="creating || !!normalEdit || !!normalSpeech" :item-name="normalTargets.find(item => item.id === voiceSelection.itemId)?.name" :section-name="snapshot(store.camposScript.camposScript).find(section => section.id === voiceSelection.sectionId)?.name" :context="voiceSelection" @mutating="voiceMutating = $event" :awaiting-choice="!!choice"
           @choice="receiveChoice" @active="value => { active = value; if (value) editing() }" @blocked="emit('blocked', $event)" @fallback="switchMode('steps')" />
         <StudioDsCard v-else title="Assistente de voz">
-          <StudioVoiceStepControls :model-value="transcript" :listening="listening" :supported="speechSupported" :busy="busy" :applying="applying"
-            :disabled="creating || !!pendingManual || !!choice" @speak="editing(); emit('speak')" @stop="emit('stop')" @apply="applySteps"
+          <StudioVoiceStepControls hands-free :model-value="transcript" :listening="listening" :supported="speechSupported" :busy="busy" :applying="applying"
+            :disabled="creating || !!pendingManual || !!choice || !!normalEdit || !!normalSpeech || sourceOpen" @speak="editing(); emit('speak')" @stop="emit('stop')" @apply="applySteps"
             @update:model-value="value => { editing(); emit('update:transcript', value) }" />
           <p v-if="speechError" role="alert" class="mt-2 text-ds-danger">{{ speechError }}</p>
           <p v-if="measureNotice" role="alert" class="mt-2 rounded border border-amber-500 p-3 text-sm">{{ measureNotice }}</p>

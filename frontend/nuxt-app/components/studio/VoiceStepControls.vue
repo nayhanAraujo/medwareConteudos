@@ -1,5 +1,6 @@
 <script setup lang="ts">
-defineProps<{
+const props = defineProps<{
+  handsFree?: boolean
   listening: boolean
   supported: boolean
   busy: boolean
@@ -11,7 +12,11 @@ defineProps<{
   actionLabel?: string
 }>()
 const instruction = defineModel<string>({ required: true })
-defineEmits<{ speak: []; stop: []; apply: [] }>()
+const emit = defineEmits<{ speak: []; stop: []; apply: [] }>()
+const { phase, notice, available, start, stop } = useStepVoice(
+  () => !props.handsFree || !!(props.disabled || props.pending || props.busy || props.applying || props.listening),
+  instruction, () => emit('apply')
+)
 </script>
 
 <template>
@@ -19,9 +24,17 @@ defineEmits<{ speak: []; stop: []; apply: [] }>()
     <p class="mb-2 text-sm font-semibold">Falar → conferir → aplicar</p>
     <p role="status" class="mb-2 flex items-center gap-2 text-sm font-semibold">
       <i class="bi bi-circle-fill text-ds-primary-accent" aria-hidden="true" />
-      {{ applying ? 'Aplicando alteração' : busy ? 'Processando áudio' : listening ? 'Ouvindo' : instruction.trim() ? 'Confira sua instrução' : 'Microfone pausado' }}
+      {{ applying ? 'Aplicando alteração' : busy ? 'Processando áudio' : phase === 'waiting' ? 'Aguardando “Olá, assistente”' : phase === 'starting' ? 'Ativando microfone' : phase === 'dictating' || listening ? 'Ouvindo' : instruction.trim() ? 'Confira sua instrução' : 'Microfone pausado' }}
     </p>
-    <StudioDsButton :icon="listening ? 'bi-stop-fill' : 'bi-mic-fill'" class="min-h-12 w-full"
+    <template v-if="handsFree && available">
+      <p class="mb-2">Diga “Olá, assistente” e a instrução. Depois, diga “Aplicar alteração” em uma fala separada.</p>
+      <p v-if="notice" role="status">{{ notice }}</p>
+      <StudioDsButton variant="secondary" :disabled="busy || disabled || pending" @click="phase === 'off' ? start() : stop()">
+        {{ phase === 'off' ? 'Ativar microfone' : 'Desligar escuta' }}
+      </StudioDsButton>
+      <StudioDsButton v-if="phase !== 'dictating'" :disabled="busy || disabled || pending" @click="start(true)">Falar alteração</StudioDsButton>
+    </template>
+    <StudioDsButton v-else :icon="listening ? 'bi-stop-fill' : 'bi-mic-fill'" class="min-h-12 w-full"
       :disabled="!listening && (busy || disabled || pending || !supported)" @click="listening ? $emit('stop') : $emit('speak')">
       {{ listening ? 'Parar gravação' : 'Falar alteração' }}
     </StudioDsButton>
@@ -35,5 +48,5 @@ defineEmits<{ speak: []; stop: []; apply: [] }>()
       :placeholder="placeholder ?? 'Ex.: adicione anel aórtico na seção Valvas'" />
   </label>
   <StudioDsButton variant="secondary" class="w-full" :disabled="busy || disabled || listening || (!instruction.trim() && !pending)"
-    @click="$emit('apply')">{{ pending ? 'Tentar mesma alteração novamente' : actionLabel ?? 'Aplicar alteração' }}</StudioDsButton>
+    @click="emit('apply')">{{ pending ? 'Tentar mesma alteração novamente' : actionLabel ?? 'Aplicar alteração' }}</StudioDsButton>
 </template>

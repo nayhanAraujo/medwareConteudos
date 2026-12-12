@@ -29,7 +29,7 @@ defineExpose({stop,hasPending:computed(()=>!!attempt.value||busy.value)})
 </script>
 <template>
   <StudioDsCard title="Assistente de voz">
-    <StudioVoiceStepControls v-model="transcript" :supported="isSupported" :listening="isListening" :busy="busy" :applying="applying"
+    <StudioVoiceStepControls hands-free v-model="transcript" :supported="isSupported" :listening="isListening" :busy="busy" :applying="applying"
       :disabled="disabled" :pending="!!attempt" @speak="emit('editing'); start()" @stop="stop" @apply="apply"
       @update:model-value="emit('editing')" />
     <button v-if="attempt" class="mt-2 rounded border border-ds-divider p-2" :disabled="busy" @click="discard">Conferir estado e gravar novamente</button>

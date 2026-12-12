@@ -21,10 +21,10 @@ existente e pode ser publicada no frontend com uma API que já a ofereça.
 2. Se existir um trabalho anterior, abra-o em **Continuar de onde parou**. Confira
    o nome e o estado de salvamento. Sem armazenamento persistente, a tela informa
    **Trabalho temporário — baixe o modelo antes de sair**.
-3. Confira que o microfone não abriu sozinho. Clique em **Falar alteração**, diga
-   “Crie uma seção chamada Dados do paciente” e clique em **Parar gravação**.
-   Confira que a frase aparece e que o modelo só muda após **Aplicar alteração**.
-   Repita para adicionar Altura. A etapa **Revisar** deve destacar as mudanças.
+3. No modo por etapas, permita o microfone se o navegador pedir. Quando o painel
+   aguardar a palavra-chave, diga “Olá, assistente, crie uma seção chamada Dados do paciente”.
+   Confira o texto e diga “Aplicar alteração”. Repita para adicionar Altura.
+   A etapa **Revisar** deve destacar as mudanças.
 4. Em **Opções avançadas**, ative **Conversação contínua** quando disponível e
    peça uma medida que possua nomes semelhantes no catálogo. As sugestões devem
    permanecer no painel. Selecione a medida e a seção e clique em **Incluir medida**.
@@ -263,3 +263,13 @@ Para testar, diga a saudação, aguarde dois a seis segundos e dê uma instruç�
 Repita falando saudação e instrução sem pausa, e com a rede mais lenta.
 Confira que uma fala atrasada não fecha a escuta da seguinte. Teste também
 aguardar mais de oito segundos sem falar e ativar novamente.
+
+### Ditado por etapas com palavra de ativação
+
+Com um trabalho aberto no editor guiado, o modo por etapas tenta iniciar o
+reconhecimento de fala do navegador. Se necessário, permita o uso do microfone
+e clique em **Ativar microfone**. Aguarde **Aguardando “Olá, assistente”**.
+Diga “Olá, assistente, mova Peso para Dados gerais”. Confira a instrução e
+diga “Aplicar alteração” separadamente. O comando aciona a mesma ação do
+botão. A escuta pausa durante a aplicação e retorna à palavra de ativação.
+**Desligar escuta** mantém o microfone desligado enquanto o painel estiver aberto.
