@@ -1,3 +1,5 @@
+import { ref, onMounted, onBeforeUnmount } from 'vue'
+
 export function useSpeechRecognition() {
   const isSupported = ref(false)
   const isListening = ref(false)
@@ -7,7 +9,7 @@ export function useSpeechRecognition() {
   let recognition: SpeechRecognition | null = null
 
   onMounted(() => {
-    if (!import.meta.client) return
+    if (typeof window === 'undefined') return
     const SpeechRecognitionCtor = window.SpeechRecognition || window.webkitSpeechRecognition
     isSupported.value = !!SpeechRecognitionCtor
     if (!SpeechRecognitionCtor) return
@@ -36,6 +38,14 @@ export function useSpeechRecognition() {
     recognition.onend = () => {
       isListening.value = false
     }
+  })
+
+  onBeforeUnmount(() => {
+    if (!recognition) return
+    recognition.onresult = null
+    recognition.onend = null
+    recognition.onerror = null
+    try { recognition.abort() } catch { /* Sessão já encerrada. */ }
   })
 
   const start = () => {

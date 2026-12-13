@@ -1,0 +1,188 @@
+// Run from nuxt-app with PLAYWRIGHT_MODULE pointing to a local Playwright installation.
+import { createServer } from 'vite'
+import vue from '@vitejs/plugin-vue'
+import { createRequire } from 'node:module'
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { readMrd } from '../utils/mrdCodec.ts'
+const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODULE || 'playwright')
+const server = await createServer({
+  configFile:false, resolve:{alias:{'~':process.cwd()}}, plugins:[vue()],optimizeDeps:{include:['vue','vue-router','sweetalert2']},
+  server:{host:'127.0.0.1',port:0,open:false},appType:'custom'
+})
+server.middlewares.use('/test',async (_,res)=>{
+  res.setHeader('content-type','text/html; charset=utf-8')
+  res.end(await server.transformIndexHtml("/test.html",`<!doctype html><meta name="viewport" content="width=device-width"><div id="app"></div>
+  <script type="module">
+  import {createApp,h} from 'vue'
+  import { createRouter, createWebHashHistory, RouterView } from 'vue-router'
+  import Editor from '/components/studio/StudioMrdEditor.vue'
+  import '/assets/css/studio.css'
+  const source={target:location.search.slice(1),name:'Exame',fields:[{name:'VR_AO',label:'Aorta',unit:'mm',measure:true},{name:'VR_MEDICO',label:'Médico'}]}
+  const router=createRouter({history:createWebHashHistory(),routes:[{path:'/',component:{render:()=>h(Editor,{source})}}]})
+  const app=createApp({render:()=>h(RouterView)})
+  app.provide('mrdProposal',async request=>{
+    window.lastRequest=request
+    return {summary:'Adicionar médico',operations:[{action:'insert',page:-100,value:'<<VR_MEDICO>>'}]}
+  })
+  app.use(router)
+  router.isReady().then(()=>app.mount('#app'))
+  </script>`))
+})
+await server.listen()
+const browser=await chromium.launch({channel:'chrome',headless:true})
+try {
+  for(const target of ['ux','flex']){
+    const p=await browser.newPage({viewport:{width:1400,height:920}})
+    p.setDefaultTimeout(7000)
+    p.on('pageerror',e=>console.error(e.message))
+    p.on('console',m=>{if(m.type()==='error') console.error(m.text())})
+    await p.addInitScript(()=>{
+      window.SpeechRecognition=class {
+        start(){this.onresult({results:[[{transcript:'Inclua VR_MEDICO no cabeçalho'}]]})}
+        stop(){this.onend?.()}
+        abort(){}
+      }
+    })
+    await p.goto(server.resolvedUrls.local[0]+'test?'+target)
+    const click=name=>p.getByRole('button',{name,exact:true}).click()
+    await click('Ditar instrução')
+    await click('Parar ditado')
+    assert.equal(await p.getByLabel('Instrução para a IA').inputValue(),'Inclua VR_MEDICO no cabeçalho')
+    assert.equal(await p.locator('.text.element').count(),0)
+    await click('Gerar proposta')
+    await click('Aplicar alteração')
+    assert.equal(await p.evaluate(()=>window.lastRequest.instruction),'Inclua VR_MEDICO no cabeçalho')
+    await p.locator('.text.element').filter({hasText:'VR_MEDICO'}).waitFor()
+    await click('Desfazer')
+    await p.getByLabel('Página',{exact:true}).selectOption({label:'Página 1'})
+    await click('Medidas (1)')
+    await click('Aplicar (1)')
+    await p.locator('.cell').getByText('Aorta').click()
+    await click('Texto')
+    const input=p.locator('aside:last-child textarea')
+    await input.fill('Impressão')
+    await input.blur()
+    await p.locator('.text.element').click()
+    await p.keyboard.press('Control+c')
+    await p.keyboard.press('Control+v')
+    assert.equal(await p.locator('.text.element').count(),2)
+    await p.keyboard.press('Control+z')
+    assert.equal(await p.locator('.text.element').count(),1)
+    await p.keyboard.press('Control+y')
+    await p.getByRole('searchbox').fill('medico')
+    await p.locator('button.field').filter({hasText:'VR_MEDICO'}).first().click()
+    await click('Prévia')
+    await p.getByText('Dra. Ana Exemplo',{exact:true}).waitFor()
+    await p.locator('textarea').fill('Linha de teste\n'.repeat(180))
+    assert.ok(await p.locator('.sheet').count()>1)
+    await click('Editar')
+    const dl=p.waitForEvent('download')
+    await click('Baixar impresso')
+    const download=await dl
+    const path=await download.path()
+    if(target==='ux' && process.env.PAGFOTOS_ROOT){
+      // Exercise the existing UX rendering routines in isolation with their local Quill.
+      const dir=process.env.PAGFOTOS_ROOT+'/wwwroot/js/'
+      const js=await readFile(dir+'mdw/PagFotos.js','utf8')
+      const render=js.slice(js.indexOf('function criarDivPagina('),js.indexOf('function rgbToHex('))
+      const ux=await browser.newPage()
+      await ux.setContent('<input type="checkbox" id="btnDestacarMargens">')
+      await ux.addScriptTag({path:dir+'outros/quill.min.js'})
+      await ux.addScriptTag({content:'function mousedownObjeto(){} function editarObjeto(){} '+render})
+      const body=await ux.evaluate(report=>{
+        const page=n=>report.pagina.find(p=>p.numero===n)
+        const paper=window.criarDivPagina(page(1),page(-100),page(-200))
+        document.body.appendChild(paper)
+        return paper.innerText
+      },JSON.parse(await readFile(path,'utf8')))
+      for(const token of ['VR_AO','VR_MEDICO','Impressão','Laudo 1']) assert.ok(body.includes(token),body)
+      console.log('PagFotos.js + Quill OK')
+      await ux.close()
+    }
+    const doc=readMrd(await readFile(path),target)
+    const elements=doc.pages.find(pg=>pg.number===1).elements
+    assert.ok(elements.some(e=>e.text==='Impressão'))
+    assert.ok(elements.some(e=>e.text==='<<VR_MEDICO>>'))
+    assert.ok(elements.some(e=>e.cells?.[1]?.[1]==='<<VR_AO>>'))
+    await p.locator('input[type=file]').setInputFiles(path)
+    await p.getByText('Impressão',{exact:true}).first().waitFor()
+    if(target==='ux' && process.env.MRD_ECO_DIR){
+      await p.setViewportSize({width:1700,height:1320})
+      await p.locator('html').evaluate(el=>el.dataset.studioTheme='light')
+      for(const suffix of ['','_Medidas_Padrao_Studio']){
+        const filename='Modelo_Impressão_Ecocardiograma_V2'+suffix+'.json'
+        await p.locator('input[type=file]').setInputFiles(process.env.MRD_ECO_DIR+'/'+filename)
+        await p.locator('.hint').getByText(filename,{exact:true}).or(p.locator('.hint').filter({hasText:filename})).first().waitFor()
+        const paper=p.locator('.paper').first()
+        assert.equal(await paper.locator('.table').count(),5)
+        assert.equal(await paper.locator('[data-region="-100"]').count(),2)
+        assert.equal(await paper.locator('[data-region="-200"]').count(),3)
+        assert.ok(!(await paper.innerText()).includes('<<'))
+        const stats=await paper.locator('.cell').evaluateAll(cells=>cells.map(el=>{
+          const style=getComputedStyle(el)
+          return [style.fontWeight,style.whiteSpace,style.borderTopWidth,el.getBoundingClientRect().bottom-el.parentElement.getBoundingClientRect().bottom]
+        }))
+        assert.ok(stats.every(s=>s[1]==='nowrap'&&s[2]==='0px'&&s[3]<1))
+        assert.ok(new Set(stats.map(s=>s[0])).size>=2)
+        if(process.env.PAGFOTOS_ROOT){
+          const dir=process.env.PAGFOTOS_ROOT+'/wwwroot/js/'
+          const js=await readFile(dir+'mdw/PagFotos.js','utf8')
+          const reference=await browser.newPage()
+          try {
+            await reference.setContent('<input type="checkbox" id="btnDestacarMargens">')
+            await reference.addScriptTag({path:dir+'outros/quill.min.js'})
+            await reference.addScriptTag({content:'function mousedownObjeto(){} function editarObjeto(){} '+
+              js.slice(js.indexOf('function criarDivPagina('),js.indexOf('function rgbToHex('))})
+            await reference.evaluate(report=>{
+              const page=n=>report.pagina.find(pg=>pg.numero===n)
+              document.body.appendChild(window.criarDivPagina(page(1),page(-100),page(-200)))
+            },JSON.parse(await readFile(process.env.MRD_ECO_DIR+'/'+filename,'utf8')))
+            const styles=locator=>locator.evaluateAll(elements=>elements.map(el=>{
+              const s=getComputedStyle(el)
+              const vertical=s.display==='flex'?{center:'middle','flex-start':'top','flex-end':'bottom'}[s.alignItems]:s.verticalAlign
+              return [el.textContent.trim(),s.fontFamily.replace(/['"]/g,''),s.fontSize,s.fontWeight,s.fontStyle,
+                s.textDecorationLine,s.color,s.backgroundColor,s.textAlign,vertical,s.whiteSpace,s.borderTopWidth]
+            }))
+            const expected=reference.locator('table.tabelaMrd td')
+            const observed=paper.locator('.cell')
+            assert.ok(await expected.count())
+            assert.deepEqual(await styles(observed),await styles(expected))
+            const trackSizes=await expected.evaluateAll(nodes=>nodes.map(el=>[parseFloat(el.style.width),parseFloat(el.style.height)]))
+            const actual=await observed.evaluateAll(nodes=>nodes.map(el=>[el.offsetWidth,el.offsetHeight]))
+            actual.forEach(([w,h],i)=>{
+              assert.ok(Math.abs(w-trackSizes[i][0])<=1 && Math.abs(h-trackSizes[i][1])<=1,'Dimensões da célula '+i)
+            })
+          } finally { await reference.close() }
+        }
+        if(process.env.MRD_SHOT) await paper.screenshot({path:process.env.MRD_SHOT+suffix+'.png'})
+        await paper.getByText('VR_TITULO',{exact:true}).click()
+        assert.equal(await p.getByLabel('Página',{exact:true}).inputValue(),'0')
+        for(const [region,label] of [[-100,'Cabeçalho de teste'],[-200,'Rodapé de teste']]){
+          const element=paper.locator(`[data-region="${region}"].text`).first()
+          await element.focus()
+          const field=p.locator('aside:last-child textarea')
+          await field.fill(label)
+          await field.blur()
+          await element.getByText(label,{exact:true}).waitFor()
+          assert.equal(await p.locator('.sheet').count(),1)
+          assert.equal(await paper.locator('.table').count(),5)
+          await click('Desfazer')
+        }
+        await paper.locator('.table').first().locator('.cell').first().click()
+        await p.getByLabel('Editar linha',{exact:true}).selectOption('duplicate')
+        assert.equal(await paper.locator('.table').first().locator('.cell').count(),27)
+        await click('Desfazer')
+        assert.equal(await paper.locator('.table').first().locator('.cell').count(),24)
+        console.log(filename,'OK')
+      }
+    }
+    for(const width of [390,768,1440]){
+      await p.setViewportSize({width,height:844})
+      await p.locator('html').evaluate((el,theme)=>el.dataset.studioTheme=theme,width===390?'dark':'light')
+      assert.ok(await p.locator('.mrd').evaluate(el=>el.scrollWidth<=el.clientWidth))
+    }
+    console.log(target,'OK',download.suggestedFilename())
+    await p.close()
+  }
+} finally { await browser.close();await server.close() }

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import StudioMrdEntry from '~/components/studio/MrdEntry.vue'
+import { flexMrdSource } from '~/utils/mrdSources'
 import { flexCopyName, readFlex, writeFlex, type FlexModel } from '~/utils/laudosFlex'
 import { flexVisualVariableNames, readFlexVisual, writeFlexVisual, type FlexGuide } from '~/utils/laudosFlexVisual'
 import { flexRecordControlVariables, readFlexRecords, writeFlexRecords, type FlexRecords } from '~/utils/laudosFlexRecords'
@@ -489,6 +491,9 @@ async function download() {
         <div v-if="model" class="workspace-actions" role="group" aria-label="Área de edição">
           <StudioDsButton v-for="[id, label] in areas" :key="id" :variant="workspace === id ? 'primary' : 'secondary'"
             :aria-pressed="workspace === id" :disabled="busy || !!folder" @click="workspace = id">{{ label }}</StudioDsButton>
+          <StudioMrdEntry v-if="model" :key="'mrd'+fileVersion" :disabled="busy || !!folder || Object.values(unapplied).some(Boolean)"
+            :load="() => flexMrdSource(filename,combined())" />
+          <StudioFlexConversion v-if="model" :key="fileVersion" :bytes="combined" :filename="filename" :disabled="busy || !!folder" />
           <StudioDsButton icon="bi-download" :disabled="busy || !!folder" @click="download">Baixar cópia</StudioDsButton>
           <StudioDsButton variant="secondary" icon="bi-layout-split" :disabled="busy || !!folder || guides.length < 2"
             @click="openSplit">Desmembrar abas</StudioDsButton>

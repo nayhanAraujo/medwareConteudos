@@ -45,7 +45,8 @@ export function inspectStudioHtml(source: string) {
       return controls.map(element => {
         const id = attrs(element, 'id')
         const label = members.find(item => attrs(item, 'for') === id && !attrs(item, 'id'))
-        const unit = members.find(item => attrs(item, 'for') === id && classes(item).includes('unidadeMedida'))
+        const unit = members.find(item => attrs(item, 'for') === id && classes(item).includes('unidadeMedida')) ??
+          (controls.length === 1 ? members.find(item => !attrs(item, 'for') && classes(item).includes('unidadeMedida')) : undefined)
         const reason = blocked || (controls.length !== 1 ? 'A linha contém mais de um controle VR_.' :
           ids.get(id.toLowerCase()) !== 1 ? 'O ID da medida está repetido.' :
           row === element || !location(row) || !location(element) ? 'Os limites da linha ou do controle não puderam ser confirmados na fonte.' : '')
@@ -64,10 +65,33 @@ export function inspectStudioHtml(source: string) {
     ids, children }
 }
 
+type HtmlFieldPosition = { section: string, before?: string, atStart?: boolean }
+
+export type HtmlPlacementTarget = HtmlFieldPosition & { label: string }
+
+export function studioHtmlPlacementTargets(structure: ReturnType<typeof inspectStudioHtml>, movingId?: string) {
+  return structure.sections.filter(group => group.editable).flatMap(group => {
+    const children = elements(group.node.childNodes)
+    const positions: HtmlPlacementTarget[] = []
+    const current = group.fields.find(field => field.id === movingId)?.row
+    const currentIndex = current ? children.indexOf(current) : -1
+    if (children.length > 1 && currentIndex !== 1) positions.push({ section: group.id, atStart: true, label: 'Início da seção' })
+    for (const field of group.fields) {
+      if (field.editable && field.row !== current && field.row !== children[1] &&
+          (currentIndex < 0 || field.row !== children[currentIndex + 1])) {
+        positions.push({ section: group.id, before: field.id, label: 'Antes de ' + field.name })
+      }
+    }
+    if (currentIndex !== children.length - 1)
+      positions.push({ section: group.id, label: children.length === 1 ? 'Inserir na seção vazia' : 'Fim da seção' })
+    return positions
+  })
+}
+
 export type HtmlOperation =
   | { type: 'source', source: string }
-  | { type: 'add-field', section: string, id: string, label: string, unit: string }
-  | { type: 'move-field', id: string, section: string, before?: string }
+  | ({ type: 'add-field', id: string, label: string, unit: string } & HtmlFieldPosition)
+  | ({ type: 'move-field', id: string } & HtmlFieldPosition)
   | { type: 'remove-field', id: string }
   | { type: 'add-section', beside: string, id: string, label: string }
   | { type: 'rename-section', id: string, label: string }
@@ -128,6 +152,15 @@ export function editStudioHtml(source: string, operation: Exclude<HtmlOperation,
     if (!found) throw new Error('Campo ambíguo ou incompatível com edição visual. Abra a aba Código.')
     return found
   }
+  const fieldPosition = (parent: ReturnType<typeof section>, position: HtmlFieldPosition) => {
+    const before = position.before && field(position.before)
+    if (before) {
+      if (before.row.parentNode !== parent.node) throw new Error('O campo de referência pertence a outra seção.')
+      return location(before.row)!.startOffset
+    }
+    if (position.atStart) return location(elements(parent.node.childNodes)[0]!)!.endOffset
+    return location(parent.node)!.endTag!.startOffset
+  }
   switch (operation.type) {
     case 'add-field': {
       const parent = section(operation.section)
@@ -135,17 +168,21 @@ export function editStudioHtml(source: string, operation: Exclude<HtmlOperation,
       if (!variable.test(id) || !operation.label.trim() ||
         [id, id + '_NORMALIDADE', id + '_COMENTARIONORMALIDADE'].some(key => document.ids.has(key.toLowerCase())))
         throw new Error('Variável inválida ou já presente no modelo.')
-      const at = location(parent.node)!.endTag!.startOffset
-      const row = `<div class="campoMedida"><div class="descricaoMedida"><span for="${id}">${escape(operation.label)}</span></div><div><input class="campoMedida" type="number" step="any" id="${id}"></div><div><span>${escape(operation.unit)}</span><span for="${id}" id="${id}_NORMALIDADE"></span><span for="${id}" id="${id}_COMENTARIONORMALIDADE"></span></div></div>`
+      const at = fieldPosition(parent, operation)
+      const inputGroup = parent.fields.some(item => item.editable && classes(item.row).includes('input-group'))
+      const description = `<span for="${id}">${escape(operation.label)}</span>`
+      const input = `<input class="campoMedida" type="number" step="any" id="${id}">`
+      const details = `<span class="unidadeMedida">${escape(operation.unit)}</span><span for="${id}" class="referencia ml-2" id="${id}_NORMALIDADE"></span><span for="${id}" id="${id}_COMENTARIONORMALIDADE"></span>`
+      const row = inputGroup
+        ? `<div class="d-flex input-group"><div class="descricaoMedida align-content-center input-group-prepend">${description}</div><div class="d-flex flex-wrap">${input}<div class="p-0 m-0 input-group-text small bg-transparent border-0">${details}</div></div></div>`
+        : `<div class="laudo-linha"><div class="descricaoMedida">${description}</div><div class="laudo-campo-wrapper">${input}${details}</div></div>`
       return splice(source, at, at, row)
     }
     case 'move-field': {
       const current = field(operation.id)
       const parent = section(operation.section)
-      const before = operation.before && field(operation.before)
-      if (before && before.row.parentNode !== parent.node) throw new Error('O campo de referência pertence a outra seção.')
       const range = location(current.row)!
-      const at = before ? location(before.row)!.startOffset : location(parent.node)!.endTag!.startOffset
+      const at = fieldPosition(parent, operation)
       let fragment = source.slice(range.startOffset, range.endOffset)
       const origin = document.sections.find(group => group.node === current.row.parentNode)!
       if (origin.id !== parent.id) {
@@ -304,7 +341,14 @@ export function studioHtmlPreview(source: string, structure: ReturnType<typeof i
   clean(fragment)
   const csp = "default-src 'none'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"
   const styles = '[data-studio-preview-key]{cursor:pointer}[data-studio-preview-selected]{outline:2px solid #1263db!important;outline-offset:-2px}' +
-    '[data-studio-preview-key] :is(input,select,textarea,button){pointer-events:none}'
+    '[data-studio-preview-key] :is(input,select,textarea,button){pointer-events:none}' +
+    '[data-studio-preview-key] [data-studio-preview-control]{pointer-events:auto}' +
+    '[data-studio-preview-icon] svg{width:1em;height:1em;vertical-align:-.125em}' +
+    '[data-studio-preview-positioning] .collapse[data-studio-preview-key]{display:block!important}' +
+    '[data-studio-preview-key] button[data-studio-preview-placement]{pointer-events:auto;display:block;width:100%;min-height:44px;' +
+    'margin-block:4px;padding:4px 8px;border:2px dashed #1263db;border-radius:6px;background:#eff6ff;color:#153766;' +
+    'font:600 14px system-ui;white-space:normal;overflow-wrap:anywhere;cursor:pointer}' +
+    '[data-studio-preview-placement]:hover,[data-studio-preview-placement][aria-pressed=true]{background:#1263db!important;color:white!important}'
   return { html: `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><style>${baseStyles}</style><style>${styles}</style></head><body>${serialize(fragment)}</body></html>`, targets }
 }
 

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import StudioMrdEntry from '~/components/studio/MrdEntry.vue'
+import { uxMrdSource } from '~/utils/mrdSources'
 import type { ConversionFormat, ConversionRecord } from '~/types/conversion'
 import type { VoiceUtteranceIntent } from '~/types/voice'
 import { resolveConversionContent } from '~/utils/conversionFormat'
@@ -443,6 +445,8 @@ const onNewSession = () => {
 
           <div class="space-y-6">
             <StudioVoiceModelPreview :campos="voiceStore.camposScript.camposScript" />
+            <StudioMrdEntry :disabled="showProgress || isListening || realtimeActive || !voiceStore.camposScript.camposScript.length"
+              :load="() => uxMrdSource(voiceStore.sourceFileName || 'Modelo',voiceStore.camposScriptJson,voiceStore.revision)" />
             <StudioVoiceGeneratePanel
               :imported="voiceStore.isImported"
               :loading="generating"

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { StudioDocument, StudioDraft } from '~/types/studioDraft'
 import type { VoiceSessionResponse } from '~/types/voice'
-const props = defineProps<{destination: 'conventional' | 'integrated'; disabled?: boolean}>()
+const props = defineProps<{destination: 'conventional' | 'integrated'; disabled?: boolean; hidePicker?: boolean}>()
 const emit = defineEmits<{confirmed: [result: {draft?: StudioDraft; session?: VoiceSessionResponse} ]}>()
 const api = useApi()
 type Candidate = {codVariavel: number; nome: string; unidade?: string; grupo?: string}
@@ -18,7 +18,10 @@ const locked = ref(false)
 function close() { if (busy.value) return; review.value = null; error.value = ''; returnFocus?.focus() }
 async function upload(event: Event) {
   const input = event.target as HTMLInputElement; const file = input.files?.[0]; input.value = ''
-  if (!file || props.disabled || busy.value) return
+  if (file) await reviewFile(file)
+}
+async function reviewFile(file: File) {
+  if (props.disabled || busy.value) return
   error.value = ''
   if (!file.name.toLowerCase().endsWith('.json') || file.size > 1024 * 1024 || !file.size) { error.value = 'Selecione um JSON UTF-8 de até 1 MiB.'; return }
   busy.value = true; returnFocus = document.activeElement as HTMLElement
@@ -49,11 +52,12 @@ function keys(event: KeyboardEvent) {
   if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog.value)) { event.preventDefault(); last?.focus() }
   else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
 }
+defineExpose({ reviewFile })
 </script>
 
 <template>
   <div class="my-3">
-    <label class="inline-flex cursor-pointer items-center gap-2 rounded border border-ds-divider px-3 py-2 text-sm">
+    <label v-if="!hidePicker" class="inline-flex cursor-pointer items-center gap-2 rounded border border-ds-divider px-3 py-2 text-sm">
       <i class="bi bi-filetype-json"/> {{ busy ? 'Processando JSON…' : 'Importar modelo JSON' }}
       <input type="file" accept=".json,application/json" :disabled="disabled || busy" class="max-w-52" aria-label="Arquivo JSON Studio" @change="upload">
     </label>

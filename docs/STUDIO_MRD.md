@@ -1,0 +1,45 @@
+# Impressos de modo texto no Studio
+
+## Como usar
+
+1. Em **Modo voz**, confirme a revisão do modelo e clique em **Gerar impressão (MRD)**. O destino é o LaudosUX. No editor Flex, use a ação da barra do modelo para a DLL original ou a ação da conversão revisada para modo texto.
+2. Comece pela matriz A4 ou use **Abrir MRD** com um arquivo do mesmo destino. O Flex aceita o formato textual Medware Designer Report 1.0 com CRLF. O UX aceita o JSON MDocumento de impressão, distinto do JSON de campos do modelo.
+3. Cabeçalho, corpo e rodapé são editáveis na mesma folha. Clique no objeto para selecionar sua região. Escolha a página padrão pelo seletor para editar a continuação. A moldura indica a área de impressão. Em modelos com destinos identificados em VBScript, selecione o nome do impresso e confira se ele corresponde à guia. A escolha define o nome do download. Não altera eventos nem cadastra um vínculo no prontuário.
+4. Selecione **Texto** ou **Tabela**. Use duplo clique para editar. Na tabela, selecione uma célula antes de trocar seu conteúdo. A pesquisa insere uma variável por elemento ou célula e substitui o conteúdo selecionado. Para título e valor, use duas caixas.
+5. **Medidas** propõe campos numéricos ainda ausentes dos marcadores identificados. Revise as opções e aplique. A seleção inicia vazia quando houver mais de 25 candidatas. A tabela precisa caber na região atual. O corpo descritivo cede espaço à tabela na página inicial e continua pela página padrão.
+6. **Prévia** mostra dados fictícios. O texto de exemplo é temporário. Confirme o layout e escolha **Baixar impresso**. O navegador baixa um arquivo independente. Guarde uma cópia antes de fechar.
+
+Use Ctrl+C e Ctrl+V para copiar e colar textos e tabelas, Ctrl+Z e Ctrl+Y para desfazer e refazer. Em entradas de texto valem os atalhos do navegador.
+
+## Assistente e regras de impressão
+
+O **Assistente de impressão** fica no topo da lateral esquerda. Digite ou clique no microfone, fale e pare o ditado. Revise a transcrição em português antes de escolher **Gerar proposta**. O navegador precisa oferecer reconhecimento de fala e acesso ao microfone. O botão **Revisar vínculos** solicita uma análise das variáveis do documento.
+
+O Studio envia a instrução e a estrutura do impresso à rota `POST /api/studio/mrd/proposal`. A API usa o provedor Cursor do Modo Voz. Textos fixos fora do catálogo são ocultados e o contexto omite o corpo do laudo e o arquivo bruto. A proposta exibe as operações antes da confirmação. Se houver alternativas, escolha uma e gere a proposta novamente. **Aplicar alteração** registra o conjunto em um único passo de desfazer. Editar o documento ou mudar a seleção invalida propostas pendentes. Se o serviço estiver indisponível, comandos simples de inserção, conferência e seleção de medidas podem ser atendidos localmente.
+
+O LaudosUX resolve título, subtítulo e paginação durante a impressão. Os vínculos de agendamento incluem a data do exame, o número da execução, a data de nascimento, o sexo, a idade, o convênio e o solicitante. No Eco V2, confira a origem de VR_MATRICULA e VR_REGISTRO antes de substituir essas variáveis.
+
+
+As operações compartilhadas estão em `utils/mrdActions.ts`. A integração usa `mrdSources.ts` para criar um catálogo por revisão e `mrdCodec.ts` para ler, validar e gravar. O corpo do Laudo 1 é dinâmico. O memo da primeira folha e o da continuação compartilham o vínculo. O conteúdo do TMODELO permanece na DLL. O texto descritivo do modo texto é resolvido no destino. Dados fictícios da prévia não entram no arquivo.
+
+## Compatibilidade e assinatura
+
+- Cabeçalho, corpo e rodapé aparecem na mesma folha. Clique no elemento para editar sua região. Para inserir um elemento novo, escolha a região no seletor **Página** antes de inserir.
+- Nas tabelas UX, os menus **Editar linha** e **Editar coluna** permitem inserir, duplicar, mover e remover. O conteúdo e a formatação acompanham cada célula. A estrutura de tabelas Flex importadas continua protegida.
+
+- O leitor aceita matrizes Designer 1.0 que terminam após o último objeto completo da última página de impressão, sem a barra de fechamento. Uma página intermediária sem fechamento continua gerando erro.
+- Quando o corpo do modelo já contém `<<VR_MEDICO>>`, abrir um impresso com uma caixa de texto avulsa para esse nome na primeira folha remove a repetição no rascunho. **Desfazer** restaura a caixa. A tabela de identificação do executante e os campos do solicitante são preservados. Baixe a cópia corrigida para usar no sistema.
+- Na prévia, um bloco final com nome e CRM permanece com as duas últimas linhas descritivas quando há espaço na continuação. A regra inclui o traço da assinatura. A paginação final do RTF depende do motor de impressão de cada sistema.
+
+## Limites da primeira versão
+
+- O Studio não executa VBScript, SQL ou fórmulas. Dependências calculadas em tempo de execução exigem conferência do técnico. O reconhecimento de medidas no texto usa marcadores explícitos.
+- A prévia estima a paginação em até 50 folhas. Não reproduz integralmente RTF, imagens e formas. Objetos especiais são preservados e sinalizados no editor.
+- As tabelas Flex importadas permitem editar conteúdo e dimensões. Para alterar a quantidade de linhas e colunas no Flex, crie outra tabela. O formato Designer 2.0 está fora da primeira versão. O limite de arquivo é 20 MB.
+- O Studio mantém a edição na sessão do modal. Não publica, não grava na DLL e não altera o cadastro dos impressos.
+
+## Verificação local
+
+Em `frontend/nuxt-app`, execute `node --experimental-strip-types --test tests/mrdActions.test.ts tests/mrdCodec.test.ts tests/mrdSources.test.mjs` e `npm run build`. O teste `node --experimental-strip-types tests/mrdEditor.browser.mjs` usa Chrome e Playwright. Para uma instalação externa, indique o módulo em `PLAYWRIGHT_MODULE`. Com `MRD_ECO_DIR` apontando para os JSONs do Eco V2, o teste verifica as cinco tabelas, o cabeçalho e o rodapé. Com `PAGFOTOS_ROOT` apontando para ClinicasWebMVC, o teste também carrega as rotinas reais de criação de página e o Quill em ambiente isolado.
+
+Para homologar, vincule cópias dos impressos aos modelos de teste nos dois sistemas. Use cadastro fictício, confira variáveis do paciente e do médico, acentos, unidades e medidas. Imprima um texto curto e um texto que ultrapasse a primeira folha. Confira continuidade, cabeçalho e rodapé, ausência de duplicação e destino por guia. Verifique os resultados em PDF antes de liberar o uso.

@@ -1,0 +1,123 @@
+import type { MrdDocument, MrdSource } from './mrdTypes.ts'
+import { editGrid } from './mrdLayout.ts'
+import { checkMrd } from './mrdCodec.ts'
+import { cloneMrd, fitTable, layoutIssues, marker, placeElement, repeatedDoctor, textElement, unknownMrd } from './mrdActions.ts'
+
+export interface Selection {page:number; index:number; row:number; col:number}
+interface Operation extends Partial<Selection> {
+  action:string
+  axis?:'row'|'col'
+  value?:string
+  x?:number
+  y?:number
+  width?:number
+  height?:number
+  size?:number
+  bold?:boolean
+  align?:'left'|'center'|'right'
+}
+export interface Proposal {summary:string; operations:Operation[]; alternatives?:string[]}
+
+export function printContext(doc:MrdDocument,source:MrdSource,selection:Selection) {
+  // Never forward the memo, raw document, samples, script code or registration values.
+  const labels=new Set(source.fields.flatMap(f=>[f.label,f.unit]).filter(Boolean))
+  function describe(value:string) {
+    if (!value || /^<<VR_[\p{L}\d_]+>>$/iu.test(value)) return value
+    return labels.has(value) ? value : '[texto fixo]'
+  }
+  const pages=doc.pages.map(p=>({
+    number:p.number,
+    elements:p.elements.map(({kind,x,y,width,height,text,cells})=>({
+      kind,x,y,width,height,text:kind==='text'?describe(text):'',cells:cells?.map(line=>line.map(describe))
+    }))
+  }))
+  const fields=source.fields.map(({name,label,unit,group,inBody,measure})=>({name,label,unit,group,inBody,measure}))
+  return {target:source.target,selection,fields,pages,unknown:unknownMrd(doc,source)}
+}
+
+function content(value:string|undefined,source:MrdSource) {
+  if (typeof value!=='string'||value.length>1000 || /[\r\n\0]/.test(value)) throw Error('Texto da proposta inválido.')
+  const key=/^<<(VR_[\p{L}\d_]+)>>$/iu.exec(value)?.[1] ?? (/^VR_[\p{L}\d_]+$/iu.test(value)?value:null)
+  if (key) {
+    const field=source.fields.find(f=>f.name.toUpperCase()===key.toUpperCase())
+    if (!field) throw Error('Variável ausente no modelo: '+key)
+    return marker(field.name)
+  }
+  if (value.includes('<<') || value.includes('>>')) throw Error('Use uma variável por célula.')
+  return value
+}
+
+export function reviewPrint(doc:MrdDocument,source:MrdSource,proposal:Proposal) {
+  if(!Array.isArray(proposal.operations) || !proposal.operations.length || proposal.operations.length>200)
+    throw Error('A proposta precisa de uma lista válida de alterações.')
+  const next=cloneMrd(doc)
+  const changes:string[]=[]
+  for(const op of proposal.operations) {
+    const p=next.pages.find(p=>p.number===op.page)
+    if(!p) throw Error('Página da proposta inválida.')
+    if(op.action==='insert') {
+      const value=content(op.value,source)
+      placeElement(next,p,textElement(value,0,0,330))
+      changes.push('Inserir '+value+' em '+region(p.number))
+      continue
+    }
+    const e=p.elements[op.index!]
+    if(!Number.isInteger(op.index)||!e||e.kind==='other') throw Error('Elemento inválido ou protegido.')
+    const label=region(p.number)+' · objeto '+(op.index!+1)
+    if(op.action==='set') {
+      const value=content(op.value,source)
+      if(e.cells) {
+        const r=op.row!, c=op.col!
+        if(!Number.isInteger(r)||!Number.isInteger(c)||typeof e.cells[r]?.[c]!=='string') throw Error('Célula inválida.')
+        changes.push(label+' · L'+(r+1)+' C'+(c+1)+' · '+e.cells[r]![c]+' → '+(value||'(vazio)'))
+        e.cells[r]![c]=value
+      } else if(e.kind==='text') {
+        changes.push(label+' · '+e.text+' → '+value)
+        e.text=value
+      } else throw Error('O vínculo do corpo é protegido.')
+    } else if(op.action==='style'||op.action==='move') {
+      const attrs:string[]=[]
+      if(op.action==='style') {
+        if(typeof op.bold==='boolean') {e.bold=op.bold;attrs.push(op.bold?'Negrito':'Regular')}
+        if(op.size!=null && Number.isFinite(op.size)) {e.size=op.size;attrs.push(op.size+' pt')}
+        if(op.align && ['left','center','right'].includes(op.align)) {e.align=op.align;attrs.push({left:'Esquerda',center:'Centro',right:'Direita'}[op.align])}
+      } else {
+        for(const key of ['x','y','width','height'] as const) {
+          if(op[key]!=null && Number.isFinite(op[key])) {
+            e[key]=op[key]!
+            attrs.push(({x:'X',y:'Y',width:'Largura',height:'Altura'})[key]+' '+op[key])
+          }
+        }
+        if(op.width!=null||op.height!=null) fitTable(e)
+      }
+      if(!attrs.length) throw Error('Proposta sem propriedades válidas.')
+      changes.push(label+' · '+attrs.join(', '))
+    } else {
+      const actions={before:'Inserir antes',after:'Inserir depois',duplicate:'Duplicar',up:'Mover antes',down:'Mover depois',remove:'Remover'}
+      if(!Object.hasOwn(actions,op.action)||!['col','row'].includes(op.axis!)) throw Error('Ação de tabela inválida.')
+      const action=op.action as keyof typeof actions
+      const pos=op.axis==='row'?op.row!:op.col!
+      editGrid(next,p,e,op.axis!,action,pos)
+      changes.push(label+' · '+actions[action]+' · '+(op.axis==='row'?'linha ':'coluna ')+(pos+1))
+    }
+  }
+  for (const p of next.pages) {
+    const old=doc.pages.find(page=>page.number===p.number)!
+    p.elements.forEach((e,i)=>{
+      const prior=old.elements[i]
+      if (prior && (prior.y!==e.y || prior.height!==e.height))
+        changes.push(region(p.number)+' · objeto '+(i+1)+' · Y '+Math.round(e.y)+' px, altura '+Math.round(e.height)+' px')
+    })
+  }
+  if(repeatedDoctor(next,source).length>repeatedDoctor(doc,source).length) throw Error('O médico já consta no corpo do laudo.')
+  const issues=[...layoutIssues(next),...checkMrd(next,source.target)]
+  if(issues.length) throw Error(issues.join(' '))
+  if(JSON.stringify(next)===JSON.stringify(doc)) throw Error('O impresso já corresponde à proposta.')
+  return {next,changes}
+}
+
+function region(n:number) {
+  if(n===-100) return 'Cabeçalho'
+  if(n===-200) return 'Rodapé'
+  return n===0?'Continuação':'Página '+n
+}

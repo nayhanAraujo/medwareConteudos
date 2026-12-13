@@ -35,3 +35,27 @@ Antes de criar ou alterar tabelas, colunas, índices ou constraints, leia integr
 - Não executar migração, exclusão ou recriação em banco local operacional, homologação ou produção sem autorização explícita para executar naquele alvo. Autorização para gerar um script não autoriza executá-lo.
 - Orientar backup, parada apenas dos componentes envolvidos, conferência do banco alvo, transação/rollback e compatibilidade entre API e esquema. Não desligar serviços globais do servidor.
 - Testar em banco temporário isolado: instalação limpa, repetição do migrador, correção do esquema anterior, proteção contra dados existentes e integridade das PKs/FKs. Não usar o banco do usuário como fixture.
+
+## Regras compartilhadas entre contas e chats
+
+Antes de qualquer ajuste neste projeto, leia [REGRAS_COMPARTILHADAS.md](REGRAS_COMPARTILHADAS.md) e as referências aplicáveis ao assunto.
+
+Ao concluir cada ajuste solicitado, atualize esse arquivo com as decisões duradouras, as referências afetadas e as pendências relevantes. Atualize também o manual específico quando a regra detalhada residir nele e mantenha o vínculo neste arquivo. Use o mesmo caminho nas duas contas e em todos os chats que trabalham nesta raiz.
+
+## Sugestão de próxima mensagem
+
+Ao concluir uma tarefa, quando houver uma continuação relevante, sugira uma única próxima mensagem pronta para copiar e enviar. Baseie a sugestão nas pendências reais do trabalho e nas decisões do usuário. Aguarde o usuário enviá-la antes de iniciar essa continuação.
+
+## Esclarecimento automático com grill-me
+
+Quando o usuário solicitar uma funcionalidade nova ou uma mudança importante, aplique automaticamente a entrevista do grill-me antes de implementar. Considere importantes mudanças de regras de negócio, arquitetura, banco de dados, integrações, contratos compartilhados ou fluxos com impacto em vários componentes.
+
+O grill-me é um atalho marcado para invocação explícita. Para este fluxo automático, carregue a skill grilling, que contém a entrevista usada pelo grill-me, no diretório skills do CODEX_HOME ativo. Quando o usuário invocar grill-me explicitamente, siga o atalho e sua dependência.
+
+Antes das perguntas, leia o contexto, as regras e os arquivos relevantes e investigue os fatos que puder verificar. Organize as decisões em rodadas de perguntas numeradas, com recomendação para cada pergunta. Pergunte somente decisões relevantes ainda abertas e aguarde as respostas antes de avançar para decisões dependentes.
+
+Consolide o escopo, as regras, os impactos e os critérios de aceite. Confirme o entendimento com o usuário antes de implementar. Reaproveite decisões e autorizações já dadas para a mesma demanda. Integre essa confirmação à aprovação do plano quando o projeto já exigir uma, evitando etapas duplicadas.
+
+Ajustes pontuais já direcionados e continuações dentro do escopo aprovado seguem o fluxo normal. Se o pedido já contiver todas as decisões necessárias e autorização de implementação, use esse entendimento para prosseguir. Respeite instruções explícitas do usuário para adaptar ou dispensar a entrevista.
+
+Se a skill estiver indisponível, informe essa limitação e aplique o procedimento de esclarecimento descrito nesta seção.

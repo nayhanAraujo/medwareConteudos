@@ -111,6 +111,8 @@ builder.Services.AddRateLimiter(options =>
 });
 builder.Services.AddScoped<AuditWriter>();
 builder.Services.AddScoped<ActiveAuditAdminFilter>();
+builder.Services.AddScoped<MdwConteudos.Api.Modules.IaConsumo.IaInventory>();
+builder.Services.AddScoped<MdwConteudos.Api.Modules.IaConsumo.IaUsageReader>();
 builder.Services.AddScoped<AvaliacaoService>();
 builder.Services.AddSingleton<IAssistantFirebirdConnectionFactory, AssistantFirebirdConnectionFactory>();
 builder.Services.AddScoped<IAssistenteDominiosService, AssistenteDominiosService>();

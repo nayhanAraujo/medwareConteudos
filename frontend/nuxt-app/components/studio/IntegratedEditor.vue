@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import StudioMrdEntry from './MrdEntry.vue'
+import { uxMrdSource } from '~/utils/mrdSources'
 import type { StudioNormality, StudioDraft, StudioSection, StudioItem, StudioVariable } from '~/types/studioDraft'
 import { describeVoiceChange, type VoiceChangeSection } from '~/utils/voiceChange'
 import {normalitySummary,normalityOrigin} from '~/utils/studioNormality'
@@ -158,6 +160,15 @@ async function switchVoice(mode: 'continuous' | 'steps') {
   editing()
 }
 function locateDependents(block:RemovalBlock){highlight.value=block.dependents.map(d=>d.measure.itemId);const target=block.dependents[0]?.measure;if(!target)return;if(target.preserved){reviewOpen.value=true;preservedOpen.value=true;nextTick(()=>document.querySelector('[data-preserved-components]')?.scrollIntoView({behavior:'smooth',block:'center'}));return}const section=draft.value?.document.secoes.find(s=>s.id===target.sectionId);if(section)mobileColumn.value=section.coluna;nextTick(()=>{const element=[...document.querySelectorAll<HTMLElement>('[data-studio-id]')].find(e=>e.dataset.studioId===target.itemId);element?.scrollIntoView({behavior:'smooth',block:'center'});element?.focus()})}
+async function loadMrd() {
+  const current = draft.value
+  if (!current || !(await generate('json'))) throw new Error(error.value || 'Não foi possível gerar a revisão atual.')
+  const result = preview.value
+  if (!result || result.format !== 'json' || result.revision !== current.revision || outdated.value ||
+      draft.value?.id !== current.id || pending.value || voiceActive.value)
+    throw new Error('A revisão mudou. Abra o editor MRD novamente.')
+  return uxMrdSource(current.document.nome, result.content, result.revision)
+}
 async function downloadModel() {
   const current = draft.value
   if (!current) return false
@@ -414,6 +425,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
         :disabled="voiceActive || busy || !!pending || !!choices || (!draft.document.importedJson && problems.length > 0)"
         :download="downloadModel" @open="sourceOpen = true">
         <template #actions>
+          <StudioMrdEntry :load="loadMrd" :disabled="voiceActive || busy || !!pending || !!choices || (!draft.document.importedJson && problems.length > 0)" />
           <StudioDsButton v-if="!draft.document.importedJson" variant="secondary"
             :disabled="voiceActive || busy || !!pending || !!choices || problems.length > 0"
             @click="guarded(() => prepare(!draft!.document.modeloOrigem))">Salvar modelo</StudioDsButton>
@@ -486,6 +498,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
         <details v-if="draft.document.importedJson" :open="preservedOpen" data-preserved-components class="my-3"><summary>Componentes preservados (somente leitura)</summary><pre class="max-h-64 overflow-auto whitespace-pre-wrap text-xs">{{ JSON.stringify(draft.document.importedJson.components, null, 2) }}</pre></details>
         <ul><li v-for="(problem, n) in problems" :key="n"><button class="text-amber-500" @click="scrollToItem(problem.itemId)">{{ problem.message }}</button></li></ul>
         <div class="mt-3 flex flex-wrap gap-2">
+          <StudioMrdEntry v-if="!guided" :load="loadMrd" :disabled="voiceActive || busy || !!pending || !!choices || (!draft.document.importedJson && problems.length > 0)" />
           <button v-for="format in guided ? [] : draft.document.importedJson ? ['json'] : ['txt','json','html']" :key="format" class="action" :disabled="busy || !!pending || (!draft.document.importedJson && problems.length > 0)" @click="generate(format)">Gerar {{ format.toUpperCase() }}</button>
           <button v-if="!guided && !draft.document.importedJson" class="action" :disabled="busy || !!pending || problems.length > 0" @click="guarded(() => prepare(true))">Salvar como novo modelo</button>
           <button v-if="!guided && !draft.document.importedJson&&draft.document.modeloOrigem" class="action" :disabled="busy || !!pending || problems.length > 0" @click="guarded(() => prepare(false))">Atualizar modelo original</button>

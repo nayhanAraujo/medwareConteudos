@@ -46,6 +46,7 @@ internal static class VoiceBridgeRunner
 
         var repoRoot = ResolveRepoRoot(bridgePath, cursor);
         var payloadPath = Path.Combine(Path.GetTempPath(), $"voice-payload-{Guid.NewGuid():N}.json");
+        var isolated = command == "mrd" ? Directory.CreateTempSubdirectory("studio-mrd-") : null;
         var timeout = TimeSpan.FromSeconds(Math.Max(30, cursor.TimeoutSeconds));
 
         try
@@ -70,6 +71,20 @@ internal static class VoiceBridgeRunner
             startInfo.Environment["CURSOR_MODEL"] = cursor.Model;
             startInfo.Environment["CURSOR_USE_FAST"] = cursor.UseFast ? "true" : "false";
             startInfo.Environment["CURSOR_REPO_ROOT"] = repoRoot;
+
+            if (isolated is not null)
+            {
+                // Deny child processes, native addons and access to the project or clinical files.
+                startInfo.Arguments = string.Empty;
+                foreach (var arg in new[] { "--permission", $"--allow-fs-read={Path.GetDirectoryName(bridgePath)}",
+                    $"--allow-fs-read={payloadPath}", $"--allow-fs-read={isolated.FullName}",
+                    $"--allow-fs-write={isolated.FullName}", bridgePath, command, payloadPath })
+                    startInfo.ArgumentList.Add(arg);
+                startInfo.Environment.Remove("NODE_OPTIONS");
+                foreach (var key in new[] { "HOME", "USERPROFILE", "CURSOR_REPO_ROOT" })
+                    startInfo.Environment[key] = isolated.FullName;
+                startInfo.WorkingDirectory = isolated.FullName;
+            }
 
             using var process = new Process { StartInfo = startInfo };
             var stdout = new StringBuilder();
@@ -116,7 +131,7 @@ internal static class VoiceBridgeRunner
             if (process.ExitCode != 0)
             {
                 var detail = string.IsNullOrWhiteSpace(stderr.ToString()) ? stdout.ToString() : stderr.ToString();
-                if (command == "structure")
+                if (command is "structure" or "mrd")
                 {
                     logger.LogError("Voice bridge estruturado falhou, exit {Exit}; conteúdo omitido.", process.ExitCode);
                     throw new InvalidOperationException("Não foi possível interpretar os comandos. O modelo importado foi preservado.");
@@ -139,6 +154,7 @@ internal static class VoiceBridgeRunner
             try
             {
                 if (File.Exists(payloadPath)) File.Delete(payloadPath);
+                isolated?.Delete(recursive: true);
             }
             catch
             {

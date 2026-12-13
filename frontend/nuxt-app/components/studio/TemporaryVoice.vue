@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import StudioMrdEntry from './MrdEntry.vue'
+import { uxMrdSource } from '~/utils/mrdSources'
 import { describeVoiceChange, type VoiceChangeSection } from '~/utils/voiceChange'
 import type {VoiceSessionResponse} from '~/types/voice'
 import type {RemovalBlock} from '~/utils/studioDependencies'
@@ -233,7 +235,12 @@ defineExpose({locate, receiveChoice})
       <StudioVoiceWorkspaceHeader :key="store.sessionId" ref="workspaceHeader"
         :title="store.sourceFileName || 'Seu modelo'" temporary :imported="store.isImported" :phase="phase"
         storage-status="Trabalho temporário — baixe antes de sair" :download="download" :open-disabled="cannotLeave"
-        :disabled="cannotLeave || !store.camposScript.camposScript.length" @open="sourceOpen = true" />
+        :disabled="cannotLeave || !store.camposScript.camposScript.length" @open="sourceOpen = true">
+        <template #actions>
+          <StudioMrdEntry :disabled="cannotLeave || !store.camposScript.camposScript.length"
+            :load="() => uxMrdSource(store.sourceFileName || 'Modelo',store.camposScriptJson,store.revision)" />
+        </template>
+      </StudioVoiceWorkspaceHeader>
       <section ref="gestureModel" class="voice-workspace-model space-y-4 rounded-xl border border-ds-divider bg-ds-surface-elevated p-3" aria-label="Seu modelo">
         <h2 class="text-lg font-semibold">Seu modelo</h2>
         <StudioMeasureGroupControls v-model="groupMoveActive" :count="markedMeasures.length" :disabled="moveDisabled" @clear="markedMeasures = []" />

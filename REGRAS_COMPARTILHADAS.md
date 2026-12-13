@@ -1,8 +1,51 @@
 # Regras compartilhadas — CONTEUDOS REFATORACAO C#
 
+## Finalidade e local
+
+Este arquivo é o ponto de entrada compartilhado das decisões e referências deste projeto para as duas contas do Codex e todos os chats que acessam esta mesma pasta.
+
+Caminho canônico: REGRAS_COMPARTILHADAS.md na raiz do projeto.
+
+## Manutenção em cada ajuste
+
+- Leia este arquivo e as instruções aplicáveis antes de trabalhar.
+- Ao concluir cada ajuste solicitado, registre aqui a data, o assunto, a decisão duradoura e a referência do arquivo ou manual atualizado. Registre o estado da entrega e as pendências que afetem a continuidade.
+- Para uma mudança sem nova regra duradoura, acrescente uma linha breve de continuidade com o resultado e a referência afetada.
+- Consolide a regra vigente na seção correspondente. Identifique expressamente a regra substituída quando houver mudança de decisão.
+- Mantenha detalhes de domínio nos manuais específicos já existentes e inclua o caminho aqui.
+- Registre validações e limitações conforme a evidência disponível. Pedidos, propostas e encaminhamentos aguardam confirmação antes de serem descritos como implementados ou publicados.
+- Antes de salvar, releia o arquivo e preserve contribuições feitas por outros chats. Se o arquivo mudou durante o trabalho, reaplique sua atualização sobre a versão mais recente.
+- Em tarefas com várias raízes, consulte e atualize o registro de cada projeto efetivamente afetado.
+- Registre somente informações necessárias à continuidade. Mantenha senhas, tokens e dados pessoais sensíveis nos locais próprios.
+
+## Referências vigentes
+
+- [docs/DESIGN_SYSTEM.md](docs/DESIGN_SYSTEM.md)
+- [docs/PADRAO_BANCO_DADOS.md](docs/PADRAO_BANCO_DADOS.md)
+- [docs/STUDIO_RASCUNHOS.md](docs/STUDIO_RASCUNHOS.md)
+- [docs/IA_CONSUMO.md](docs/IA_CONSUMO.md)
+
 ## Decisões e continuidade
 
+- 13/12/2026 — O [editor MRD](docs/STUDIO_MRD.md#compatibilidade-e-assinatura) permite editar cabeçalho, corpo e rodapé na mesma folha e organiza linhas e colunas de tabelas UX preservando a formatação das células. O Chrome comparou 184 células de dois arquivos Eco V2 com o PagFotos.js. A edição das duas regiões e 21 testes focados passaram. Impressão em PDF no destino ainda pendente.
+
+- 10/12/2026 — Criado o ponto de entrada compartilhado e sua referência no AGENTS.md. As regras existentes permanecem nas fontes indicadas. O histórico anterior deve ser conferido nos manuais e nos resumos exportados ao retomar cada assunto.
+
+- 10/12/2026 — Verificados AGENTS.md, RESUMO_CONTEXTO.md e todos os blocos de PROMPTS_RETOMADA.md. As referências resolvem para este mesmo arquivo; orientação de leitura e atualização a cada ajuste conferida. Nenhuma divergência de destino encontrada.
+
+- 11/12/2026 — Adicionada ao AGENTS.md a orientação de sugerir uma única próxima mensagem ao concluir uma tarefa com continuação relevante, baseada nas pendências reais e decisões do usuário, aguardando seu envio antes de iniciar a continuação.
+
+- 11/12/2026 — Configurado no AGENTS.md o esclarecimento automático de funcionalidades novas e mudanças importantes com grilling, entrevista usada por grill-me. Confirmação integrada ao planejamento existente, reaproveitando decisões e autorizações da demanda; ajustes pontuais seguem o fluxo normal.
+
+- 11/12/2026 — Atualizados RESUMO_CONTEXTO.md e todos os blocos de PROMPTS_RETOMADA.md na pasta de exportação deste projeto, incluindo o mesmo fluxo de esclarecimento automático com grilling/grill-me definido no AGENTS.md. Conteúdo anterior e caminhos das regras preservados.
+
+- 11/12/2026 — O editor HTML do Studio exige escolher e confirmar a posição estrutural ao adicionar ou mover visualmente uma medida. Prévia e seletor usam os mesmos destinos reconhecidos. O rascunho HTML é salvo no navegador e a impressão segue as regras do modelo. Fluxo no [manual do Studio](docs/STUDIO_RASCUNHOS.md#posicionar-medidas-no-editor-html). Validados no Chrome a movimentação do Anel aórtico no Geometry Prime e a inclusão de Cintura em HTML válido. A validação da API manteve os mesmos 83 diagnósticos do Geometry Prime e aprovou a inclusão. O importador e o motor de impressão Legacy do Laudos UX foram exercitados com dados fictícios em um navegador isolado. A homologação pela aplicação autenticada com banco de teste permanece pendente.
+
+- 11/12/2026 — A prévia do Geometry Prime implementa os controles de Detalhes e expansão do modelo dentro do Studio. Os ícones de Sobre este laudo são incluídos no frontend. O iframe mantém o isolamento de scripts e chamadas externas. Durante o posicionamento, a prévia mostra temporariamente os destinos das seções recolhidas. Comportamento registrado no [manual do Studio](docs/STUDIO_RASCUNHOS.md#posicionar-medidas-no-editor-html) e verificado no Chrome com o modelo real.
+
 - 11/12/2026 — O modo voz do Studio permite organizar medidas com duas pinças independentes e revisar as posições antes de aplicar o conjunto. A organização visual permanece durante a pausa da câmera no editor aberto. Fluxo e roteiro de homologação no [manual de voz](docs/STUDIO_VOZ_GUIADO.md#piloto-de-edição-com-gestos). Pendente a validação com câmera e microfone reais.
+
+- 11/12/2026 — Laudos Flex ganhou conversão estruturada para JSON Modo Texto com revisão antes do download ou da importação em trabalho temporário. Pendências de equivalência bloqueiam o JSON. Tabelas VN simples com saída em rótulo preservam o máximo exclusivo e a prioridade da primeira faixa. Faixas estendidas, opções especiais e controles fora do subconjunto continuam pendentes. Consulte o [manual do Studio](docs/STUDIO_RASCUNHOS.md#converter-um-modelo-flex-para-modo-texto). Homologação autenticada e validação de impressão real no Laudos UX seguem pendentes.
 
 - 11/12/2026 — O editor guiado por etapas aceita “Olá, assistente” para ditar e “Aplicar alteração” como fala separada para confirmar pelo botão existente. Fluxo e permissão do microfone no [manual de voz](docs/STUDIO_VOZ_GUIADO.md#ditado-por-etapas-com-palavra-de-ativação). Pendente homologação com microfone real.
 
@@ -11,3 +54,10 @@
 - 12/12/2026 — No Studio Voz, a linha acompanha a pinça e o encaixe mantém o destino filtrado. A área de apoio substitui os cartões soltos sobre o modelo. O ✓ indica prévia, com desfazer antes da aplicação em lote. Testes focados e simulação no Chrome nos dois temas passaram. Pendentes câmera, microfone e 60 FPS em sessão real. Ver [manual de voz](docs/STUDIO_VOZ_GUIADO.md#arraste-holográfico-nas-colunas).
 
 - 12/12/2026 — Corrigida a oscilação de posições pendentes no Studio Voz. A medição preserva a animação corrente e tolera arredondamento de margens fracionárias. 53 testes passaram e a reativação simulada com rolagem ficou estável no Chrome. Pendente validação com webcam real. [Roteiro de estabilidade](docs/STUDIO_VOZ_GUIADO.md#arraste-holográfico-nas-colunas).
+
+- 13/12/2026 — [Editor de impressão MRD do Studio](docs/STUDIO_MRD.md) integrado ao modo voz, à DLL Flex e à conversão revisada. Baixar JSON MDocumento para UX e Designer 1.0 para Flex. Preservar o vínculo do corpo na continuação e validar o destino antes do download. Build local e 129 testes passaram. Chrome, renderizador isolado PagFotos com Quill e abertura no Designer 2.10 conferidos. Os 168 arquivos 1.0 da amostra voltaram idênticos. Formato 2.0 sem suporte. Pendente impressão de ponta a ponta em homologação. Sem publicação.
+
+- 13/12/2026 — [Studio MRD](docs/STUDIO_MRD.md#compatibilidade-e-assinatura) aceita o fim de arquivo após a geometria completa do último objeto, evita a caixa avulsa de VR_MEDICO quando o nome já vem do corpo e mantém o bloco final de CRM junto ao texto na prévia. Reteste local de 127 MRDs da pasta C# com reexportação idêntica e reabertura após edição. Impressão em PDF nos prontuários ainda pendente.
+
+- 13/12/2026 — Implementado o painel [IA e Consumo](docs/IA_CONSUMO.md), em Biblioteca → Configurações, exclusivo para administradores ativos, com revalidação no banco em cada requisição. Inventário sanitizado dos provedores/modelos e métricas agregadas somente do histórico persistido de Orçamentos; demais módulos sem histórico disponível. Tokens e custos não registrados, sem estimativas ou listagem de execuções. Períodos inclusivos de Brasília, até 366 dias; duração média apenas de concluídas/aplicadas com horários válidos. Nenhuma migração, chamada a provedor ou publicação. Builds da API/frontend e testes focados passaram em Firebird temporário e navegador com API simulada, incluindo bloqueios, filtros, estados vazios/falhas, temas, contraste e mobile; build de produção também conferido no navegador. Publicação conjunta de API/frontend e conferência no destino pendentes.
+- 13/12/2026 — [Editor MRD do Studio](docs/STUDIO_MRD.md) reúne cabeçalho, corpo e rodapé na mesma folha, com geometria comparada ao PagFotos/Editar e edição estrutural de tabelas UX. O assistente recebe texto ou ditado revisável e solicita propostas estruturadas em /api/studio/mrd/proposal. Validar antes de aplicar e desfazer em uma operação. Manter scripts e conteúdo clínico fora do contexto automático. Pendências de homologação incluem impressão real, microfone físico e confirmação de VR_MATRICULA e VR_REGISTRO no Eco V2.

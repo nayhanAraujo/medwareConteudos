@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {applyHtmlCommand, editStudioHtml, inspectStudioHtml, resolveHtmlName, studioHtmlPreview, validateStudioHtml, canDownloadLegacyHtml, newStudioHtmlErrors} from '../utils/studioHtmlDraft.ts'
+import {applyHtmlCommand, editStudioHtml, inspectStudioHtml, resolveHtmlName, studioHtmlPlacementTargets, studioHtmlPreview, validateStudioHtml, canDownloadLegacyHtml, newStudioHtmlErrors} from '../utils/studioHtmlDraft.ts'
 
 const row = '<div><span for="VR_AO">Aorta</span><input id="VR_AO"><select id="espelho"></select></div>'
 const left = '<div id="CollapseAorta" ats="imprimir" indexImpressao="1" percent="100"><div class="tituloSessao">Aorta</div>' + row + '</div>'
@@ -28,6 +28,32 @@ test('novo campo tem os vínculos exigidos, e HTML legado ambíguo rejeita alter
  assert.throws(()=>editStudioHtml(two,{type:'remove-field',id:'VR_AO'}),/ambíguo/)
  const added = editStudioHtml(html,{type:'add-section',beside:'CollapseDados',id:'CollapseExtra',label:'Extra'})
  assert.match(added,/CollapseExtra" ats="imprimir" percent="1" indexImpressao="3"/)
+})
+
+test('as posições permitem inserir no início, entre linhas, no fim e em seção vazia', () => {
+ const secondRow = '<div><span for="VR_AE">Átrio</span><input id="VR_AE"></div>'
+ const source = html.replace(row, row + secondRow)
+ const [start, middle, end, empty] = studioHtmlPlacementTargets(inspectStudioHtml(source))
+ assert.equal(start.atStart, true)
+ assert.equal(middle.before, 'VR_AE')
+ assert.equal(end.label, 'Fim da seção')
+ assert.equal(empty.label, 'Inserir na seção vazia')
+ const add = { type: 'add-field', id: 'VR_PESO', label: 'Peso', unit: 'kg' }
+ const placements = [start, middle, end, empty].map(target => {
+   const updated = editStudioHtml(source, { ...add, ...target })
+   const group = inspectStudioHtml(updated).sections.find(group => group.id === target.section)
+   assert.equal(group.fields.find(field => field.id === add.id).unit, 'kg')
+   return group.fields.map(field => field.id)
+ })
+ assert.deepEqual(placements, [
+   ['VR_PESO', 'VR_AO', 'VR_AE'], ['VR_AO', 'VR_PESO', 'VR_AE'], ['VR_AO', 'VR_AE', 'VR_PESO'], ['VR_PESO']
+ ])
+ assert.throws(() => editStudioHtml(source, { ...add, ...middle, section: empty.section }), /outra seção/)
+ const move = { ...start, type: 'move-field', id: 'VR_AE', commandId: 'move', baseRevision: 0 }
+ const moved = applyHtmlCommand({ ...draft, source, original: source }, move)
+ assert.equal(moved.source, source.replace(row + secondRow, secondRow + row))
+ assert.equal(applyHtmlCommand(moved, { type: 'undo', commandId: 'undo', baseRevision: 1 }).source, source)
+ assert.equal(canDownloadLegacyHtml(moved, ['erro legado'], ['erro legado']), true)
 })
 
 test('analisa referências, bloqueia scripts dinâmicos e diferencia ambiguidades de nomes', () => {
