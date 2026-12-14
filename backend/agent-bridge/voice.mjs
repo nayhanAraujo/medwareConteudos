@@ -7,6 +7,7 @@
  *   node voice.mjs bootstrap <payload.json>
  *   node voice.mjs export <payload.json>
  */
+import { withUsage, disposeUsageAgent, finishBridge } from './usage.mjs'
 import { readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -142,6 +143,7 @@ async function runAgent(prompt, images = [], isolated = false) {
   const useFast = (process.env.CURSOR_USE_FAST ?? 'true').toLowerCase() !== 'false'
   const repoRoot = resolve(process.env.CURSOR_REPO_ROOT?.trim() || resolve(__dirname, '..'))
 
+  return withUsage(async report => {
   const agent = await Agent.create({
     apiKey,
     model: { id: modelId, ...(useFast ? { params: [{ id: 'fast', value: 'true' }] } : {}) },
@@ -154,20 +156,26 @@ async function runAgent(prompt, images = [], isolated = false) {
     } : { local: { cwd: repoRoot } })
   })
 
+  let run
   try {
-    const run = await agent.send({ text: prompt, images })
+    run = await agent.send({ text: prompt, images })
     const result = await run.wait()
-    if (result.status === 'error') {
+    await report(result, agent)
+    if (result.status !== 'finished') {
       fail(result.error?.message || 'Agent error', 2)
     }
     return result.result ?? ''
+  } catch (err) {
+    await report(run, agent)
+    throw err
   } finally {
     try {
-      if (typeof agent[Symbol.asyncDispose] === 'function') await agent[Symbol.asyncDispose]()
+      await disposeUsageAgent(agent)
     } catch {
       // ignore
     }
   }
+  })
 }
 
 function normalizeCamposScriptJson(parsed, fallback) {
@@ -292,4 +300,4 @@ async function main() {
   }
 }
 
-main()
+main().then(finishBridge, () => { process.stderr.write('Bridge falhou.\n'); process.exitCode = 1; finishBridge() })

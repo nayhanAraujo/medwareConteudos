@@ -10,10 +10,11 @@ namespace ConversorHtml.Application.Services;
 public class CursorVoiceLaudoService : IVoiceLaudoService
 {
     public Task<System.Text.Json.JsonElement> ProposeMrdAsync(object request, CancellationToken ct)
-        => VoiceBridgeRunner.RunJsonAsync<System.Text.Json.JsonElement>(_cursorOptions, _voiceOptions, _logger, "mrd", request, ct);
+        => VoiceBridgeRunner.RunJsonAsync<System.Text.Json.JsonElement>(_cursorOptions, _voiceOptions, _logger, "mrd", request, ct, _usage);
 
     public Task<VoiceStructurePlan> PlanStructureAsync(object document, object catalog, string transcript, CancellationToken ct = default)
-        => VoiceBridgeRunner.RunJsonAsync<VoiceStructurePlan>(_cursorOptions, _voiceOptions, _logger, "structure", new { document, catalog, transcript }, ct);
+        => VoiceBridgeRunner.RunJsonAsync<VoiceStructurePlan>(_cursorOptions, _voiceOptions, _logger, "structure", new { document, catalog, transcript }, ct, _usage);
+    private readonly IAiUsageRecorder? _usage;
     private readonly IOptions<CursorOptions> _cursorOptions;
     private readonly IOptions<VoiceOptions> _voiceOptions;
     private readonly ILogger<CursorVoiceLaudoService> _logger;
@@ -21,8 +22,9 @@ public class CursorVoiceLaudoService : IVoiceLaudoService
     public CursorVoiceLaudoService(
         IOptions<CursorOptions> cursorOptions,
         IOptions<VoiceOptions> voiceOptions,
-        ILogger<CursorVoiceLaudoService> logger)
+        ILogger<CursorVoiceLaudoService> logger, IAiUsageRecorder? usage = null)
     {
+        _usage = usage;
         _cursorOptions = cursorOptions;
         _voiceOptions = voiceOptions;
         _logger = logger;
@@ -49,7 +51,7 @@ public class CursorVoiceLaudoService : IVoiceLaudoService
                 _logger,
                 "bootstrap",
                 new { imagePath = tempImagePath, mimeType, fileName },
-                cancellationToken);
+                cancellationToken, _usage);
 
             if (string.IsNullOrWhiteSpace(response.CamposScriptJson))
             {
@@ -91,7 +93,7 @@ public class CursorVoiceLaudoService : IVoiceLaudoService
                 sourceFileName = session.SourceFileName,
                 intent = intent.ToString().ToLowerInvariant()
             },
-            cancellationToken);
+            cancellationToken, _usage);
 
         if (string.IsNullOrWhiteSpace(response.CamposScriptJson))
         {
@@ -113,7 +115,7 @@ public class CursorVoiceLaudoService : IVoiceLaudoService
             _logger,
             "export",
             new { camposScriptJson = session.CamposScriptJson, format = formatArg },
-            cancellationToken);
+            cancellationToken, _usage);
 
         if (string.IsNullOrWhiteSpace(response.Content))
         {

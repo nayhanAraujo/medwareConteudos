@@ -14,6 +14,7 @@
  *   CURSOR_REPO_ROOT (default: ../ from this script = backend/)
  *   CURSOR_OUTPUT_FORMAT (optional override for format)
  */
+import { withUsage, disposeUsageAgent, finishBridge } from './usage.mjs'
 import { readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -204,7 +205,9 @@ async function main() {
       : buildPromptHtml(fileName)
 
   let agent
+  let run
   let skipDispose = false
+  await withUsage(async report => {
   try {
     agent = await Agent.create({
       apiKey,
@@ -212,14 +215,15 @@ async function main() {
       local: { cwd: repoRoot }
     })
 
-    const run = await agent.send({
+    run = await agent.send({
       text: prompt,
       images: [{ data: base64, mimeType }]
     })
 
     const result = await run.wait()
+    await report(result, agent)
 
-    if (result.status === 'error') {
+    if (result.status !== 'finished') {
       const errMsg = result.error?.message || `Run do agente falhou (id=${result.id}).`
       fail(errMsg, 2)
     }
@@ -274,6 +278,7 @@ async function main() {
       model: modelId
     }))
   } catch (err) {
+    await report(run, agent)
     if (isAuthError(err)) {
       skipDispose = true
       process.stderr.write(
@@ -291,13 +296,12 @@ async function main() {
   } finally {
     if (skipDispose) return
     try {
-      if (agent && typeof agent[Symbol.asyncDispose] === 'function') {
-        await agent[Symbol.asyncDispose]()
-      }
+      await disposeUsageAgent(agent)
     } catch {
       // ignore dispose races after auth/network failures
     }
   }
+  })
 }
 
-main()
+main().then(finishBridge, () => { process.stderr.write('Bridge falhou.\n'); process.exitCode = 1; finishBridge() })

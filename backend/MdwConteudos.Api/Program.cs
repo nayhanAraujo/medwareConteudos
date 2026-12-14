@@ -31,10 +31,11 @@ using ConversorHtml.Application;
 using MdwConteudos.Api.Modules.RealtimeVoice;
 using MdwConteudos.Api.Modules.StudioDrafts;
 using MdwConteudos.Api.Modules.Automacoes;
+using MdwConteudos.Api.Modules.IaConsumo;
 
 Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
-var builder = WebApplication.CreateBuilder(args.Where(arg => arg != "--migrate-chatfast" && arg != "--migrate-database" && arg != "--migrate-permissions" && arg != "--migrate-package-icons" && arg != "--migrate-report-module-icons" && arg != "--migrate-evaluations" && arg != "--migrate-assistente-universal-code").ToArray());
+var builder = WebApplication.CreateBuilder(args.Where(arg => arg != "--migrate-chatfast" && arg != "--migrate-database" && arg != "--migrate-permissions" && arg != "--migrate-package-icons" && arg != "--migrate-report-module-icons" && arg != "--migrate-evaluations" && arg != "--migrate-assistente-universal-code" && arg != "--migrate-ia-consumo").ToArray());
 // Override local por máquina (appsettings.*.local.json está no .gitignore)
 builder.Configuration.AddJsonFile(
     $"appsettings.{builder.Environment.EnvironmentName}.local.json",
@@ -113,6 +114,14 @@ builder.Services.AddScoped<AuditWriter>();
 builder.Services.AddScoped<ActiveAuditAdminFilter>();
 builder.Services.AddScoped<MdwConteudos.Api.Modules.IaConsumo.IaInventory>();
 builder.Services.AddScoped<MdwConteudos.Api.Modules.IaConsumo.IaUsageReader>();
+builder.Services.AddIaConsumption(builder.Configuration["IaConsumption:SpoolDirectory"]
+    ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "MedwareSGC", "ia-consumo"),
+    builder.Configuration.GetValue<int>("IaConsumption:MaxPendingFiles", 10000));
+builder.Services.AddSingleton<IaCredentialTestGate>();
+builder.Services.AddSingleton<IIaCredentialProbe, IaCredentialProbe>();
+builder.Services.AddScoped<IaCredentialTests>();
+builder.Services.AddHttpClient("ia-credential-tests", client => client.Timeout = TimeSpan.FromSeconds(20))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddScoped<AvaliacaoService>();
 builder.Services.AddSingleton<IAssistantFirebirdConnectionFactory, AssistantFirebirdConnectionFactory>();
 builder.Services.AddScoped<IAssistenteDominiosService, AssistenteDominiosService>();
@@ -292,6 +301,13 @@ builder.Services.AddSignalR(o =>
 var app = builder.Build();
 ProductionSecurity.Validate(app);
 HomologacaoGuard.Validate(app);
+if (args.Contains("--migrate-ia-consumo", StringComparer.Ordinal))
+{
+    using var migrationScope = app.Services.CreateScope();
+    await IaConsumptionSchema.MigrateAsync(migrationScope.ServiceProvider.GetRequiredService<IFirebirdConnectionFactory>());
+    app.Logger.LogInformation("Histórico central de consumo de IA preparado. Nenhuma chamada a provedor foi executada.");
+    return;
+}
 if (args.Contains("--migrate-assistente-universal-code", StringComparer.Ordinal))
 {
     using var scope = app.Services.CreateScope();

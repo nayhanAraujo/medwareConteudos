@@ -1,4 +1,4 @@
-export interface IaIntegration { id: string; module: string; purpose: string; provider: string; model: string | null; status: string; history: string; note: string }
+export interface IaIntegration { id: string; module: string; purpose: string; provider: string; model: string | null; status: string; history: string; note: string; canTest?: boolean; testNote?: string; usageHistory?: string }
 export interface IaTotals { total: number; statuses: Record<string, number>; averageProcessingSeconds: number | null; timedAnalyses: number; lastCreatedAtUtc: string | null }
 export interface IaUsage { sourceStatus: string; message: string | null; period: { from: string; to: string }; models: string[]; summary: IaTotals | null; groups: { model: string; phase: string; totals: IaTotals }[]; days: { day: string; total: number }[]; queriedAtUtc: string }
 export interface IaFilters { from: string; to: string; module: string; provider: string; model: string }
@@ -15,4 +15,52 @@ export function iaFilterQuery(filters: IaFilters) {
   const days = (Date.parse(filters.to) - Date.parse(filters.from)) / 86400000 + 1
   if (!valid(filters.from) || !valid(filters.to) || days < 1 || days > 366) throw new Error('Informe um período válido entre 1 e 366 dias.')
   return new URLSearchParams(Object.entries(filters).filter(([, value]) => !!value)).toString()
+}
+
+export const iaTestLabels: Record<string, string> = {
+  validated: 'Verificação limitada validada', credential_rejected: 'Credencial rejeitada',
+  model_denied: 'Acesso ao modelo negado', rate_limited: 'Limite de requisições',
+  unavailable: 'Indisponível', inconclusive: 'Inconclusivo', not_configured: 'Não configurado', unsupported: 'Não suportado'
+}
+export interface IaIntegrationTest { status: string; message: string; checkedAtUtc: string | null; durationMs: number | null; scope: string; recordingStatus?: string }
+// Display only known outcomes; never propagate raw provider/network errors into the page.
+export function iaTestOutcome(value: IaIntegrationTest): IaIntegrationTest {
+  const status = Object.hasOwn(iaTestLabels, value?.status) ? value.status : 'inconclusive'
+  return { status, message: value?.message || 'Verificação sem mensagem disponível.',
+    checkedAtUtc: value?.checkedAtUtc && Number.isFinite(Date.parse(value.checkedAtUtc)) ? value.checkedAtUtc : null,
+    durationMs: typeof value?.durationMs === 'number' && Number.isFinite(value.durationMs) && value.durationMs >= 0 ? value.durationMs : null,
+    scope: value?.scope || 'catalogo_autenticado', recordingStatus: value?.recordingStatus }
+}
+
+export interface IaCallFilters extends IaFilters { operation: string; tests: 'exclude' | 'include' | 'only' }
+export interface IaMetric { total: number | null; samples: number }
+export interface IaCurrency { currency: string; total: string | number; samples: number }
+export interface IaCallTotals {
+  attempts: number; succeeded: number; failed: number; cancelled: number
+  inputTokens: IaMetric; outputTokens: IaMetric; totalTokens: IaMetric; cachedInputTokens: IaMetric
+  reasoningTokens: IaMetric; audioInputTokens: IaMetric; audioOutputTokens: IaMetric
+  averageDurationSeconds: number | null; durationSamples: number; costs: IaCurrency[]
+}
+export interface IaCallReport {
+  sourceStatus: string; message: string | null; period: { from: string; to: string }; timeZone: string; tests: string
+  summary: IaCallTotals | null
+  groups: { module: string; provider: string; model: string | null; requestedModel?: string | null; operation: string; isTest: boolean; day: string; totals: IaCallTotals }[]
+  recording: { status: string; pending: number; quarantined: number; detectedGaps: number; gapCountComplete: boolean }
+  queriedAtUtc: string
+}
+export function iaCallFilterQuery(filters: IaCallFilters) {
+  if (!['exclude', 'include', 'only'].includes(filters.tests)) throw new Error('Selecione um filtro de testes válido.')
+  return iaFilterQuery(filters)
+}
+export function iaMetricText(metric: IaMetric) {
+  return metric.total === null || metric.samples === 0 ? 'Não informado pelo provedor' : metric.total.toLocaleString('pt-BR')
+}
+export function iaCostText(cost: IaCurrency) {
+  // Preserve decimal precision from the API. Never convert decimal strings to Number.
+  const value = String(cost.total)
+  const match = /^(-?)(\d+)(?:\.(\d{1,12}))?$/.exec(value)
+  if (!match) return `${cost.currency} ${value}`
+  const integer = match[2]!.replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+  const fraction = (match[3] || '').replace(/0+$/, '')
+  return `${cost.currency} ${match[1]}${integer}${fraction ? ',' + fraction : ''}`
 }

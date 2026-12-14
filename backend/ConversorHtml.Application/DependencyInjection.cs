@@ -147,7 +147,8 @@ public static class DependencyInjection
             {
                 var options = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<VoiceOptions>>();
                 var logger = sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<WhisperTranscriptionService>>();
-                return new WhisperTranscriptionService(options, logger, new HttpClient());
+                return new WhisperTranscriptionService(options, logger, new HttpClient(),
+                    sp.GetService<IAiUsageRecorder>());
             });
         }
 

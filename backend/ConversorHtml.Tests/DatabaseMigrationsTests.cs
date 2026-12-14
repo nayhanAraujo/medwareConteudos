@@ -64,6 +64,7 @@ public sealed class DatabaseMigrationsTests
             await permissions.ValidateSchemaAsync();
             await using (var conn = await factory.OpenConnectionAsync())
             {
+                Assert.Equal(0, await conn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM IACONSUMO"));
                 Assert.True(await conn.ExecuteScalarAsync<int>("SELECT OCTET_LENGTH(ICONE_BASE64) FROM PACOTES WHERE CODPACOTE=1") > 0);
                 await conn.ExecuteAsync("UPDATE PACOTES SET ICONE_BASE64='custom-icon' WHERE CODPACOTE=1");
             }
@@ -73,6 +74,8 @@ public sealed class DatabaseMigrationsTests
             {
                 Assert.Equal(2, await conn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM RDB$RELATIONS WHERE RDB$RELATION_NAME IN ('SCRIPT_AVALIACAO','SCRIPT_AVALIACAO_EVENTO')"));
                 Assert.Equal(1, await conn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM RDB$RELATIONS WHERE RDB$RELATION_NAME='PASSWORD_RESET'"));
+                Assert.Equal(1, await conn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM RDB$RELATIONS WHERE RDB$RELATION_NAME='IACONSUMO'"));
+                Assert.Equal(1, await conn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM RDB$INDICES WHERE RDB$INDEX_NAME='IX_IACONSUMO_DTHRINICIO'"));
                 Assert.Equal(1, await conn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM RDB$RELATION_FIELDS WHERE RDB$RELATION_NAME='USUARIO' AND RDB$FIELD_NAME='EMAIL'"));
                 Assert.Equal(1, await conn.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM RDB$RELATION_FIELDS WHERE RDB$RELATION_NAME='MODULORELATORIO' AND RDB$FIELD_NAME='ICONE_BASE64'"));
                 Assert.Equal("custom-icon", await conn.ExecuteScalarAsync<string>("SELECT ICONE_BASE64 FROM PACOTES WHERE CODPACOTE=1"));

@@ -20,6 +20,35 @@ namespace ConversorHtml.Tests;
 
 public class RealtimeVoiceProtocolTests
 {
+    private sealed class UsageRecorder : IAiUsageRecorder
+    {
+        public ConcurrentQueue<AiUsageEvent> Events { get; } = new();
+        public Task<AiUsageRecordResult> RecordAsync(AiUsageEvent usage, CancellationToken cancellationToken = default)
+        { Events.Enqueue(usage); return Task.FromResult(new AiUsageRecordResult(AiUsageRecordStatus.Persisted)); }
+    }
+    [Fact]
+    public async Task UsageRecordsOnlyFinalResponseOnceAndCancelsUnfinishedResponse()
+    {
+        var usage = new UsageRecorder();
+        await using var fixture = new Fixture(usage: usage);
+        await fixture.Start();
+        fixture.Wire.Push(new {type="response.created", response=new {id="r-usage"}});
+        fixture.Wire.Push(new {type="response.audio.delta", delta="PRIVATE"});
+        var terminal = new {type="response.done",response=new {id="r-usage",status="completed",model="grok-actual",usage=new {input_tokens=9,output_tokens=4,total_tokens=13,input_token_details=new {audio_tokens=6,cached_tokens=2},output_token_details=new {audio_tokens=3}}}};
+        fixture.Wire.Push(terminal);fixture.Wire.Push(terminal);
+        fixture.Wire.Push(new {type="response.created",response=new {id="unfinished"}});
+        fixture.Wire.Push(new {type="conversation.item.input_audio_transcription.completed",item_id="barrier",transcript="PRIVATE"});
+        await fixture.Expect("Transcript");
+        Assert.Single(usage.Events);
+        await fixture.Session.StopAsync();
+        Assert.Equal(2,usage.Events.Count);
+        var success=usage.Events.First();Assert.Equal(AiUsageOutcome.Succeeded,success.Outcome);
+        Assert.Equal(13L,success.TotalTokens);Assert.Equal(6L,success.AudioInputTokens);Assert.Equal(3L,success.AudioOutputTokens);Assert.Equal(2L,success.CachedInputTokens);
+        Assert.Equal("grok-actual",success.Model);Assert.Equal("r-usage",success.ProviderResponseId);Assert.Null(success.ActualCost);
+        Assert.Equal(AiUsageOutcome.Cancelled,usage.Events.Last().Outcome);Assert.Null(usage.Events.Last().TotalTokens);
+        Assert.DoesNotContain("PRIVATE",JsonSerializer.Serialize(usage.Events));
+    }
+
     [Fact]
     public async Task DelayedGreetingTranscriptKeepsItsOriginalTurn()
     {
@@ -636,11 +665,12 @@ public class RealtimeVoiceProtocolTests
         private readonly TaskCompletionSource<string> _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly ServiceProvider _provider;
         public IServiceScopeFactory Scopes => _provider.GetRequiredService<IServiceScopeFactory>();
-        public Fixture(string? fields = null, bool imported = false)
+        public Fixture(string? fields = null, bool imported = false, IAiUsageRecorder? usage = null)
         {
             var models = DispatchProxy.Create<IFormulasModelosService, ModelsProxy>(); Service = (ModelsProxy)models;
             var permissions = DispatchProxy.Create<IPermissionService, PermissionsProxy>(); Permissions = (PermissionsProxy)permissions;
             var services = new ServiceCollection().AddSingleton(models).AddSingleton(permissions);
+            if (usage is not null) services.AddSingleton(usage);
             _provider = services.BuildServiceProvider();
             IVoiceSessionStore store = new InMemoryVoiceSessionStore();
             fields ??= """{"camposScript":[{"id":1,"tipo":"etiqueta","nome":"DADOS","descricao":"Dados","coluna":1,"ordem":0},{"id":2,"tipo":"numero","nome":"PESO","codVariavel":1,"etiquetaPai":"DADOS","ordem":0}]}""";

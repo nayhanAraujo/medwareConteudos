@@ -103,13 +103,15 @@ Copy-Item "$source/tools/production/templates/api.web.config" "$output/api/web.c
 Copy-Item -LiteralPath "$source/docs/PRODUCAO_IIS.md" -Destination $output
 Copy-Item -LiteralPath "$source/docs/AUTOMACOES_CHATFAST.md" -Destination $output
 Copy-Item -LiteralPath "$source/docs/sql/scripts/add-chatfast-20261120.sql" -Destination "$output/sql/add-chatfast-20261120.sql"
+Copy-Item -LiteralPath "$source/docs/sql/scripts/2026-12-13-iaconsumo.sql" -Destination "$output/sql/2026-12-13-iaconsumo.sql"
+Copy-Item -LiteralPath "$source/docs/IA_CONSUMO.md" -Destination $output
 foreach ($file in Get-ChildItem $output -Recurse -File) {
     if ($file.FullName -match '[\\/]node_modules[\\/]') { continue }
     if ($file.Name -match '^\.env($|\.)|^appsettings\.(Development|Homologacao).*\.json$|^appsettings\..*local\.json$|\.(fdb|fbk|pfx|bak)$') {
         throw "Forbidden file in package: $($file.Name)"
     }
 }
-foreach ($required in @('api/MdwConteudos.Api.dll','api/appsettings.json','api/appsettings.Production.json','api/agent-bridge/node_modules/@cursor/sdk','api/quote-ai-bridge/node_modules/@cursor/sdk','api/quote-ai-bridge/analyze.mjs','nuxt/server/index.mjs')) {
+foreach ($required in @('api/MdwConteudos.Api.dll','api/appsettings.json','api/appsettings.Production.json','api/agent-bridge/node_modules/@cursor/sdk','api/agent-bridge/test-credentials.mjs','api/agent-bridge/usage.mjs','api/quote-ai-bridge/node_modules/@cursor/sdk','api/quote-ai-bridge/analyze.mjs','api/quote-ai-bridge/usage.mjs','sql/2026-12-13-iaconsumo.sql','nuxt/server/index.mjs')) {
     if (-not (Test-Path "$output/$required")) { throw "Incomplete package: $required" }
 }
 $head = & git -C $repo rev-parse HEAD

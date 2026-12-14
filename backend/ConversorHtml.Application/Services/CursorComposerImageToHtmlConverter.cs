@@ -17,13 +17,15 @@ public class CursorComposerImageToHtmlConverter : IImageConversionConverter, IIm
         PropertyNameCaseInsensitive = true
     };
 
+    private readonly IAiUsageRecorder? _usage;
     private readonly CursorOptions _options;
     private readonly ILogger<CursorComposerImageToHtmlConverter> _logger;
 
     public CursorComposerImageToHtmlConverter(
         IOptions<CursorOptions> options,
-        ILogger<CursorComposerImageToHtmlConverter> logger)
+        ILogger<CursorComposerImageToHtmlConverter> logger, IAiUsageRecorder? usage = null)
     {
+        _usage = usage;
         _options = options.Value;
         _logger = logger;
     }
@@ -149,7 +151,7 @@ public class CursorComposerImageToHtmlConverter : IImageConversionConverter, IIm
             if (exitCode != 0)
             {
                 var detail = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
-                _logger.LogError("Bridge Node falhou (exit {ExitCode}): {Detail}", exitCode, detail);
+                _logger.LogError("Bridge Node falhou (exit {ExitCode}); conteúdo omitido.", exitCode);
 
                 if (exitCode == 3 || detail.Contains("AUTH_ERROR", StringComparison.OrdinalIgnoreCase)
                     || detail.Contains("Invalid User API Key", StringComparison.OrdinalIgnoreCase))
@@ -161,7 +163,7 @@ public class CursorComposerImageToHtmlConverter : IImageConversionConverter, IIm
                 }
 
                 throw new InvalidOperationException(
-                    $"Falha na conversão via Composer 2.5 (exit {exitCode}): {Truncate(detail, 500)}");
+                    $"Falha na conversão via Composer (exit {exitCode}).");
             }
 
             if (string.IsNullOrWhiteSpace(stdout))
@@ -177,7 +179,7 @@ public class CursorComposerImageToHtmlConverter : IImageConversionConverter, IIm
             catch (JsonException ex)
             {
                 throw new InvalidOperationException(
-                    $"Bridge Node retornou JSON inválido: {Truncate(stdout, 300)}", ex);
+                    "Bridge Node retornou JSON inválido.", ex);
             }
 
             if (response is null)
@@ -254,17 +256,24 @@ public class CursorComposerImageToHtmlConverter : IImageConversionConverter, IIm
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
 
+        var attempt = new AiProviderAttempt(_usage, "studio", "cursor", "conversao-" + formatArg, _options.Model);
+        var outcome = AiUsageOutcome.Failed;
         try
         {
             await process.WaitForExitAsync(cancellationToken);
+            process.WaitForExit();
+            outcome = process.ExitCode == 0 ? AiUsageOutcome.Succeeded : AiUsageOutcome.Failed;
         }
         catch (OperationCanceledException)
         {
+            outcome = AiUsageOutcome.Cancelled;
             try
             {
                 if (!process.HasExited)
                 {
                     process.Kill(entireProcessTree: true);
+                    await process.WaitForExitAsync(CancellationToken.None);
+                    process.WaitForExit();
                 }
             }
             catch
@@ -275,6 +284,8 @@ public class CursorComposerImageToHtmlConverter : IImageConversionConverter, IIm
             throw new TimeoutException(
                 $"Conversão via Composer excedeu o timeout de {_options.TimeoutSeconds}s.");
         }
+
+        finally { await attempt.CompleteBridgeAsync(stderr.ToString(), outcome); }
 
         return (process.ExitCode, stdout.ToString().Trim(), stderr.ToString().Trim());
     }

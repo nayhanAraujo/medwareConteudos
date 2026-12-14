@@ -5,6 +5,7 @@ using MdwConteudos.Api.Modules.Orcamentos;
 using MdwConteudos.Api.Modules.Cadastros;
 using MdwConteudos.Api.Modules.Permissions;
 using MdwConteudos.Api.Modules.Web;
+using MdwConteudos.Api.Modules.IaConsumo;
 
 namespace MdwConteudos.Api.Infrastructure;
 
@@ -28,6 +29,7 @@ public static class DatabaseMigrations
             ("orcamentos", () => OrcamentoSchema.MigrateAsync(db, ct)),
             ("script-universal-code", () => ScriptCodigoUniversalSchema.MigrateAsync(db, ct)),
             ("audit", () => AuditSchema.MigrateAsync(db, ct)),
+            ("ia-consumo", () => IaConsumptionSchema.MigrateAsync(db, ct)),
             ("studio-drafts", () => services.GetService<IConfiguration>()?.GetValue<bool>("StudioDrafts:Enabled") == true
                 ? MdwConteudos.Api.Modules.StudioDrafts.StudioDraftSchema.MigrateAsync(db, ct) : Task.CompletedTask)
         };

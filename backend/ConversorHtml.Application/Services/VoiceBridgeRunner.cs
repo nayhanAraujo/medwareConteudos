@@ -1,3 +1,4 @@
+using ConversorHtml.Application.Interfaces;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
@@ -21,7 +22,7 @@ internal static class VoiceBridgeRunner
         ILogger logger,
         string command,
         object payload,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, IAiUsageRecorder? usage = null)
     {
         var cursor = cursorOptions.Value;
         var voice = voiceOptions.Value;
@@ -110,15 +111,22 @@ internal static class VoiceBridgeRunner
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             cts.CancelAfter(timeout);
 
+            var attempt = new AiProviderAttempt(usage, "studio", "cursor", "voz-" + command, cursor.Model);
+            var outcome = AiUsageOutcome.Failed;
             try
             {
                 await process.WaitForExitAsync(cts.Token);
+                process.WaitForExit();
+                outcome = process.ExitCode == 0 ? AiUsageOutcome.Succeeded : AiUsageOutcome.Failed;
             }
             catch (OperationCanceledException)
             {
+                outcome = AiUsageOutcome.Cancelled;
                 try
                 {
                     if (!process.HasExited) process.Kill(entireProcessTree: true);
+                    await process.WaitForExitAsync(CancellationToken.None);
+                    process.WaitForExit();
                 }
                 catch
                 {
@@ -128,6 +136,8 @@ internal static class VoiceBridgeRunner
                 throw new TimeoutException($"Voice bridge excedeu timeout de {cursor.TimeoutSeconds}s.");
             }
 
+            finally { await attempt.CompleteBridgeAsync(stderr.ToString(), outcome); }
+
             if (process.ExitCode != 0)
             {
                 var detail = string.IsNullOrWhiteSpace(stderr.ToString()) ? stdout.ToString() : stderr.ToString();
@@ -136,8 +146,8 @@ internal static class VoiceBridgeRunner
                     logger.LogError("Voice bridge estruturado falhou, exit {Exit}; conteúdo omitido.", process.ExitCode);
                     throw new InvalidOperationException("Não foi possível interpretar os comandos. O modelo importado foi preservado.");
                 }
-                logger.LogError("Voice bridge falhou ({Command}, exit {Exit}): {Detail}", command, process.ExitCode, detail);
-                throw new InvalidOperationException($"Voice bridge falhou: {Truncate(detail, 500)}");
+                logger.LogError("Voice bridge falhou ({Command}, exit {Exit}); conteúdo omitido.", command, process.ExitCode);
+                throw new InvalidOperationException("Voice bridge falhou no provedor.");
             }
 
             var output = stdout.ToString().Trim();

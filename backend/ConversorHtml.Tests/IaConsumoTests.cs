@@ -53,7 +53,7 @@ public sealed class IaConsumoTests
         Assert.Equal("openai", items.Single(x => x.Id == "studio-transcricao").Provider);
         Assert.Equal("quote-model", items.Single(x => x.Id == "orcamentos").Model);
         Assert.Equal("nao_implementado", items.Single(x => x.Provider == "azure_openai").Status);
-        Assert.All(items, x => { Assert.Equal("nao_registrados", x.Tokens); Assert.Equal("nao_registrados", x.Costs); });
+        Assert.All(items, x => { Assert.Equal(x.UsageHistory == "chamadas" ? "conforme_provedor" : "nao_registrados", x.Tokens); Assert.Equal(x.Tokens, x.Costs); });
         var json = JsonSerializer.Serialize(items);
         Assert.DoesNotContain("secret-", json); Assert.DoesNotContain("private-endpoint", json);
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Conversion:Provider"] = "Mock", ["Voice:Provider"] = "Mock", ["Voice:TranscriptionProvider"] = "Browser" }).Build();
@@ -70,6 +70,7 @@ public sealed class IaConsumoTests
             ServerType = FbServerType.Embedded, ClientLibrary = Environment.GetEnvironmentVariable("PUBLICACAO_TEST_FBCLIENT"),
             UserID = "SYSDBA", Password = "masterkey", Charset = "UTF8", Pooling = false }.ToString();
         FbConnection.CreateDatabase(cs);
+        var spool = Path.Combine(Path.GetTempPath(), "ia-http-spool-" + Guid.NewGuid().ToString("N"));
         try
         {
             var factory = new Factory(cs);
@@ -110,13 +111,18 @@ public sealed class IaConsumoTests
             var builder = WebApplication.CreateBuilder(); builder.Logging.ClearProviders(); builder.WebHost.UseUrls("http://127.0.0.1:0");
             builder.Services.AddSingleton<IFirebirdConnectionFactory>(factory).AddSingleton(TimeProvider.System).AddSingleton(Inventory());
             builder.Services.AddScoped<IaUsageReader>(); builder.Services.AddScoped<ActiveAuditAdminFilter>();
+            builder.Services.AddIaConsumption(spool);
+            builder.Services.AddSingleton<IIaCredentialProbe, FakeCredentialProbe>();
+            builder.Services.AddSingleton<IaCredentialTestGate>(); builder.Services.AddScoped<IaCredentialTests>();
+            builder.Services.AddSingleton(Options.Create(new CursorOptions { ApiKey = "http-secret-sentinel" }));
+            builder.Services.AddSingleton(Options.Create(new VoiceOptions())); builder.Services.AddSingleton(Options.Create(new RealtimeVoiceOptions()));
             builder.Services.AddAuthentication("IaTest").AddScheme<AuthenticationSchemeOptions, TestAuthentication>("IaTest", _ => { });
             builder.Services.AddAuthorization(); builder.Services.AddControllers().AddApplicationPart(typeof(IaController).Assembly);
             await using var app = builder.Build(); app.UseRouting(); app.UseAuthentication(); app.UseAuthorization(); app.MapControllers(); await app.StartAsync();
             try
             {
                 using var client = new HttpClient { BaseAddress = new(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.Single()) };
-                foreach (var endpoint in new[] { "integracoes", "consumo" })
+                foreach (var endpoint in new[] { "integracoes", "consumo", "chamadas" })
                 {
                     var path = $"/api/web/ia/{endpoint}";
                     Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(path)).StatusCode);
@@ -130,19 +136,33 @@ public sealed class IaConsumoTests
                     var json = await response.Content.ReadAsStringAsync(); Assert.DoesNotContain("secret-", json); Assert.DoesNotContain("codusuario", json, StringComparison.OrdinalIgnoreCase);
                     client.DefaultRequestHeaders.Remove("X-Test-User");
                 }
+                Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsync("/api/web/ia/integracoes/studio-conversao/teste", null)).StatusCode);
+                foreach (var id in new[] { "2", "3", "999" }) {
+                    client.DefaultRequestHeaders.Remove("X-Test-User"); client.DefaultRequestHeaders.Add("X-Test-User", id);
+                    Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync("/api/web/ia/integracoes/studio-conversao/teste", null)).StatusCode);
+                }
+                client.DefaultRequestHeaders.Remove("X-Test-User");
                 client.DefaultRequestHeaders.Add("X-Test-User", "1");
+                var checkedKey = await client.PostAsync("/api/web/ia/integracoes/studio-conversao/teste", null);
+                Assert.Equal(HttpStatusCode.OK, checkedKey.StatusCode); Assert.True(checkedKey.Headers.CacheControl!.NoStore);
+                var checkedBody = await checkedKey.Content.ReadAsStringAsync(); Assert.Contains("validated", checkedBody); Assert.DoesNotContain("http-secret", checkedBody);
+                Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/web/ia/chamadas?tests=invalid")).StatusCode);
+                Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsync("/api/web/ia/integracoes/unknown/teste", null)).StatusCode);
                 Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync("/api/web/ia/consumo?from=2025-01-01&to=2026-12-01")).StatusCode);
                 await connection.ExecuteAsync("UPDATE USUARIO SET PERFIL='usuario' WHERE CODUSUARIO=1");
                 Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/api/web/ia/integracoes")).StatusCode);
+                Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync("/api/web/ia/integracoes/studio-conversao/teste", null)).StatusCode);
             }
             finally { await app.StopAsync(); }
             await connection.ExecuteAsync("ALTER TABLE ORCAMENTOANALISE DROP ETAPA");
             var failure = await reader.Read(query, default); Assert.Equal("erro", failure.SourceStatus); Assert.Null(failure.Summary);
         }
-        finally { FbConnection.DropDatabase(cs); }
+        finally { FbConnection.DropDatabase(cs); if (Directory.Exists(spool)) Directory.Delete(spool, true); }
     }
     private sealed class Factory(string cs) : IFirebirdConnectionFactory
     { public async Task<FbConnection> OpenConnectionAsync(CancellationToken ct = default) { var c = new FbConnection(cs); await c.OpenAsync(ct); return c; } }
+    private sealed class FakeCredentialProbe : IIaCredentialProbe
+    { public Task<IaProbeResult> Check(string provider, string key, string? model, CancellationToken ct) => Task.FromResult(new IaProbeResult("validated")); }
     private sealed class TestAuthentication(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder) : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
     {
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()

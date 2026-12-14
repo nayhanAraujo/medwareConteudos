@@ -1,3 +1,4 @@
+using ConversorHtml.Application.Services;
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Security.Claims;
@@ -15,6 +16,12 @@ namespace MdwConteudos.Api.Modules.RealtimeVoice;
 
 public sealed class RealtimeVoiceSession
 {
+    private readonly Dictionary<string, AiProviderAttempt> _usageAttempts = new();
+    private readonly HashSet<string> _usageCompleted = new();
+    private bool _usageHadResponse;
+    private string? _usageModel;
+    private IAiUsageRecorder? _usageRecorder;
+    private AiProviderAttempt? _connectionUsage;
     private readonly string _connection;
     private readonly ClaimsPrincipal _user;
     private readonly VoiceSession _stored;
@@ -118,6 +125,8 @@ public sealed class RealtimeVoiceSession
                 _keyterms = catalog.OrderByDescending(v => used.Contains(v.CodVariavel)).Select(v => v.Nome).Concat(_keyterms)
                     .Where(s => !string.IsNullOrWhiteSpace(s) && s.Length <= 50).Distinct(StringComparer.OrdinalIgnoreCase).Take(100).ToArray();
             }
+            using (var usageScope = _scopes.CreateScope()) _usageRecorder = usageScope.ServiceProvider.GetService<IAiUsageRecorder>();
+            _connectionUsage = new AiProviderAttempt(_usageRecorder, "studio", "xai", "realtime-conexao", _config.Model);
             await _socket.ConnectAsync(new Uri($"wss://api.x.ai/v1/realtime?model={Uri.EscapeDataString(_config.Model)}"), timeout.Token).ConfigureAwait(false);
             lock (_lifecycleGate)
             {
@@ -138,6 +147,8 @@ public sealed class RealtimeVoiceSession
         }
         catch (Exception ex)
         {
+            if (_run is null && _connectionUsage is not null)
+                await _connectionUsage.CompleteAsync(ex is OperationCanceledException ? AiUsageOutcome.Cancelled : AiUsageOutcome.Failed);
             _log.LogWarning("Realtime startup failed session={SessionId} connection={ConnectionId} type={ErrorType}", Id, _connection, ex.GetType().Name);
             await StopAsync();
             throw;
@@ -206,6 +217,11 @@ public sealed class RealtimeVoiceSession
                 catch (OperationCanceledException ex) when (IsExpectedCancellation(ex)) { }
                 catch (Exception ex) { failure ??= ex; }
             }
+            foreach (var attempt in _usageAttempts)
+                await attempt.Value.CompleteAsync(failure is null ? AiUsageOutcome.Cancelled : AiUsageOutcome.Failed, responseId: attempt.Key, reportedModel: _usageModel);
+            _usageAttempts.Clear();
+            if (!_usageHadResponse && _connectionUsage is not null)
+                await _connectionUsage.CompleteAsync(failure is null ? AiUsageOutcome.Cancelled : AiUsageOutcome.Failed);
             if (failure is null) _ready.TrySetCanceled(_sessionToken);
             else _ready.TrySetException(failure);
             try { await _emit("SessionClosed", new { sessionId = Id, message = "Sessão encerrada. O rascunho foi preservado. Retome a gravação.", code = Id.ToString() }); } catch { }
@@ -242,6 +258,8 @@ public sealed class RealtimeVoiceSession
             if (doc is null) return;
             var e = doc.RootElement;
             var type = e.GetProperty("type").GetString();
+            if ((type is "session.created" or "session.updated") && e.TryGetProperty("session", out var usageSession))
+                _usageModel = AiProviderAttempt.Text(usageSession, "model") ?? _usageModel;
             if (!configured && type is "session.created" or "conversation.created")
             {
                 configured = true;
@@ -302,6 +320,10 @@ public sealed class RealtimeVoiceSession
             }
             else if (type == "response.created")
             {
+                _usageHadResponse = true;
+                var usageId = e.GetProperty("response").GetProperty("id").GetString()!;
+                if (!_usageCompleted.Contains(usageId) && !_usageAttempts.ContainsKey(usageId))
+                    _usageAttempts[usageId] = new AiProviderAttempt(_usageRecorder, "studio", "xai", "realtime-resposta", _config.Model);
                 lock (_gate)
                 {
                     _responseActive = true;
@@ -315,6 +337,15 @@ public sealed class RealtimeVoiceSession
             {
                 var response = e.GetProperty("response");
                 var id = response.GetProperty("id").GetString()!;
+                _usageHadResponse = true;
+                if (_usageCompleted.Add(id))
+                {
+                    var usageAttempt = _usageAttempts.Remove(id, out var pending) ? pending
+                        : new AiProviderAttempt(_usageRecorder, "studio", "xai", "realtime-resposta", _config.Model);
+                    var usageStatus = AiProviderAttempt.Text(response, "status");
+                    await usageAttempt.CompleteAsync(usageStatus == "completed" ? AiUsageOutcome.Succeeded
+                        : usageStatus == "cancelled" ? AiUsageOutcome.Cancelled : AiUsageOutcome.Failed, response, id, snakeCase: true, reportedModel: _usageModel);
+                }
                 bool hasTools;
                 string turnId;
                 lock (_gate)

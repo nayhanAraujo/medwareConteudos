@@ -7,8 +7,11 @@ const { chromium } = createRequire(import.meta.url)(process.env.PLAYWRIGHT_MODUL
 const origin = process.env.IA_TEST_URL || 'http://localhost:3000'
 const browser = await chromium.launch({ channel: 'msedge', headless: true })
 const summary = { total: 4, statuses: { pendente: 1, executando: 0, concluida: 2, erro: 0, cancelada: 0, aplicada: 1 }, averageProcessingSeconds: 12.5, timedAnalyses: 3, lastCreatedAtUtc: '2026-12-13T12:00:00Z' }
-const inventory = [{ id: 'orcamentos', module: 'orcamentos', purpose: 'Classificação e análise de orçamentos', provider: 'cursor', model: 'composer-2.5', status: 'configurado', history: 'orcamentos', note: 'Configuração local; credenciais e conectividade não testadas.' }, { id: 'studio', module: 'studio', purpose: 'Voz em tempo real', provider: 'xai', model: 'grok-voice-latest', status: 'desabilitado', history: 'indisponivel', note: 'Histórico não disponível' }]
-let mode = 'normal', usageCalls = [], forbiddenCalls = []
+const missingMetric = { total: null, samples: 0 }
+const callTotals = { attempts: 8, succeeded: 5, failed: 2, cancelled: 1, inputTokens: { total: 120, samples: 2 }, outputTokens: { total: 0, samples: 1 }, totalTokens: { total: 120, samples: 1 }, cachedInputTokens: missingMetric, reasoningTokens: missingMetric, audioInputTokens: missingMetric, audioOutputTokens: missingMetric, averageDurationSeconds: null, durationSamples: 0, costs: [{ currency: 'USD', total: '0.030000000000', samples: 1 }, { currency: 'BRL', total: 0, samples: 1 }] }
+let callMode = 'normal', callQueries = [], recordingStatus = 'persisted'
+const inventory = [{ id: 'orcamentos', canTest: true, usageHistory: 'chamadas', testNote: 'Verifica metadados sem geração.', module: 'orcamentos', purpose: 'Classificação e análise de orçamentos', provider: 'cursor', model: 'composer-2.5', status: 'configurado', history: 'orcamentos', note: 'Configuração local; credenciais e conectividade não testadas.' }, { id: 'studio', module: 'studio', purpose: 'Voz em tempo real', provider: 'xai', model: 'grok-voice-latest', status: 'desabilitado', history: 'indisponivel', note: 'Histórico não disponível' }]
+let testStatus = 'validated', testCalls = [], releaseTest, mode = 'normal', usageCalls = [], forbiddenCalls = []
 function contrast(a, b) {
   const luminance = s => s.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => v / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((n, v, i) => n + v * [.2126, .7152, .0722][i], 0)
   const first = luminance(a), second = luminance(b)
@@ -23,9 +26,27 @@ async function context(role = 'admin', theme = 'dark', width = 1440) {
   await c.route('**/*', async route => {
     const url = new URL(route.request().url())
     if (!url.pathname.includes('/api/')) return route.continue()
+    if (url.pathname.endsWith('/api/web/ia/integracoes/orcamentos/teste')) {
+      testCalls.push({ method: route.request().method(), body: route.request().postDataJSON() })
+      if (testStatus === 'pending') await new Promise(resolve => { releaseTest = resolve })
+      if (testStatus === 'network-error') return route.fulfill({ status: 503, json: { message: 'secret-provider-key-never-render' } })
+      return route.fulfill({ json: { data: { status: testStatus === 'pending' ? 'validated' : testStatus, message: 'Verificação simulada de metadados.', checkedAtUtc: '2026-12-13T12:00:00Z', durationMs: 123, scope: 'catalogo_autenticado', recordingStatus } } })
+    }
     if (url.pathname.endsWith('/api/web/ia/integracoes')) {
       if (role !== 'admin') forbiddenCalls.push(url.pathname)
       return route.fulfill({ json: { success: true, data: inventory } })
+    }
+    if (url.pathname.endsWith('/api/web/ia/chamadas')) {
+      if (role !== 'admin') forbiddenCalls.push(url.pathname)
+      callQueries.push(url.searchParams.toString())
+      if (callMode === 'error') return route.fulfill({ status: 503, json: { message: 'secret-call-error' } })
+      return route.fulfill({ json: { data: {
+        sourceStatus: callMode === 'missing' ? 'ausente' : 'disponivel', message: callMode === 'missing' ? 'Registro de chamadas não instalado.' : null,
+        period: { from: url.searchParams.get('from'), to: url.searchParams.get('to') }, timeZone: 'America/Sao_Paulo', tests: url.searchParams.get('tests'),
+        summary: callMode === 'missing' ? null : callMode === 'empty' ? { ...callTotals, attempts: 0, costs: [], inputTokens: missingMetric, totalTokens: missingMetric } : callTotals,
+        groups: callMode === 'empty' ? [] : [{ module: 'studio', provider: 'openai', model: null, requestedModel: 'whisper-1', operation: 'transcription', isTest: url.searchParams.get('tests') === 'only', day: '2026-12-13', totals: callTotals }],
+        recording: { status: 'pendente', pending: 1, quarantined: 0, detectedGaps: 0, gapCountComplete: false }, queriedAtUtc: '2026-12-13T12:00:00Z'
+      } } })
     }
     if (url.pathname.endsWith('/api/web/ia/consumo')) {
       if (role !== 'admin') forbiddenCalls.push(url.pathname)
@@ -44,8 +65,43 @@ try {
   p.on('pageerror', e => errors.push(e.message))
   await p.goto(origin + '/biblioteca/configuracoes/ia')
   await p.getByText('Análises registradas', { exact: true }).waitFor()
-  assert.equal((await p.locator('.ia-stats').innerText()).includes('Não registrados'), true)
-  assert.equal(await p.locator('.ia-page table tbody tr').count(), 1)
+  await p.getByText('Tentativas registradas', { exact: true }).waitFor()
+  const callsPanel = p.locator('[aria-labelledby="calls-heading"]')
+  assert.equal(new URLSearchParams(callQueries[0]).get('tests'), 'exclude')
+  assert.match(await callsPanel.innerText(), /Solicitado: whisper-1/)
+  assert.match(await callsPanel.innerText(), /Retornado: Não informado/)
+  assert.equal(await p.getByLabel('Modelo solicitado ou retornado', { exact: true }).count(), 1)
+  assert.match(await callsPanel.innerText(), /USD 0,03/)
+  assert.match(await callsPanel.innerText(), /BRL 0/)
+  assert.match(await callsPanel.innerText(), /Não informado pelo provedor/)
+  assert.match(await callsPanel.innerText(), /Cobertura: 2 de 8/)
+  assert.match(await callsPanel.innerText(), /contagem parcial/)
+  assert.equal(await callsPanel.locator('.ia-stats article').first().locator('strong').innerText(), '8')
+  assert.equal(testCalls.length, 0, 'nenhum teste automático')
+  await p.getByText('Chamadas registradas após a ativação da coleta', { exact: true }).waitFor()
+  const testButton = p.getByRole('button', { name: 'Testar conexão: Classificação e análise de orçamentos', exact: true })
+  assert.equal(await p.getByRole('button', { name: 'Testar conexão: Voz em tempo real', exact: true }).isDisabled(), true)
+  testStatus = 'pending'
+  await testButton.click()
+  await p.waitForFunction(() => [...document.querySelectorAll('.ia-integration button')].every(b => b.disabled))
+  while (!releaseTest) await new Promise(resolve => setTimeout(resolve, 10))
+  releaseTest()
+  await p.getByText('Verificação limitada validada', { exact: true }).waitFor()
+  assert.deepEqual(testCalls[0], { method: 'POST', body: {} })
+  assert.match(await p.locator('.ia-test-result').innerText(), /123 ms/)
+  assert.match(await p.locator('.ia-test-result').innerText(), /13\/12\/2026/)
+  for (const [status, expected] of Object.entries({ credential_rejected: 'Credencial rejeitada', model_denied: 'Acesso ao modelo negado', rate_limited: 'Limite de requisições', unavailable: 'Indisponível', inconclusive: 'Inconclusivo', not_configured: 'Não configurado', unsupported: 'Não suportado' })) {
+    testStatus = status
+    await testButton.click()
+    await p.locator('.ia-test-result').getByText(expected, { exact: true }).waitFor()
+  }
+  recordingStatus = 'unavailable'; testStatus = 'validated'; await testButton.click()
+  await p.getByText('Não foi possível assegurar o registro deste teste no consumo.', { exact: true }).waitFor()
+  testStatus = 'network-error'; await testButton.click()
+  await p.getByText('Não foi possível concluir a verificação. Tente novamente.', { exact: true }).waitFor()
+  assert.equal((await p.locator('.ia-page').innerText()).includes('secret-provider-key-never-render'), false)
+  assert.equal((await p.locator('[aria-labelledby="usage-heading"] .ia-stats').innerText()).includes('Não registrados'), true)
+  assert.equal(await p.locator('[aria-labelledby="usage-heading"] table tbody tr').count(), 1)
   for (const width of [320, 390, 1024, 1440]) {
     await p.setViewportSize({ width, height: 1000 })
     for (const theme of ['dark', 'light']) {
@@ -66,16 +122,42 @@ try {
       const colors = await p.locator('#ia-from').evaluate(el => ({ background: getComputedStyle(el).backgroundColor, foreground: getComputedStyle(el).color }))
       assert.notEqual(colors.background, colors.foreground)
       assert.ok(contrast(colors.background, colors.foreground) >= 4.5, `field contrast ${theme}: ${JSON.stringify(colors)}`)
-      const buttonColors = await p.locator('button[type="submit"]').evaluate(el => ({ background: getComputedStyle(el).backgroundColor, foreground: getComputedStyle(el).color }))
+      const buttonColors = await p.locator('[aria-labelledby="usage-heading"] button[type="submit"]').evaluate(el => ({ background: getComputedStyle(el).backgroundColor, foreground: getComputedStyle(el).color }))
       assert.ok(contrast(buttonColors.background, buttonColors.foreground) >= 4.5, `button contrast ${theme}: ${JSON.stringify(buttonColors)}`)
+      for (const selector of ['#ia-calls-tests', '[aria-labelledby="calls-heading"] button[type="submit"]', '.ia-integration button:not(:disabled)']) {
+        const colors = await p.locator(selector).first().evaluate(el => ({ background: getComputedStyle(el).backgroundColor, foreground: getComputedStyle(el).color }))
+        assert.ok(contrast(colors.background, colors.foreground) >= 4.5, `new control contrast ${selector}/${theme}`)
+      }
       assert.equal(await p.locator('#ia-from').evaluate(el => getComputedStyle(el).borderRadius), '8px')
     }
   }
+  const legacyRequests = usageCalls.length
+  await p.locator('#ia-calls-model').fill('model+v2&private')
+  await p.locator('#ia-calls-operation').fill('transcription')
+  for (const tests of ['include', 'only']) {
+    await p.locator('#ia-calls-tests').selectOption(tests)
+    await p.getByRole('button', { name: 'Consultar chamadas', exact: true }).click()
+    await callsPanel.getByText('Tentativas registradas', { exact: true }).waitFor()
+    const query = new URLSearchParams(callQueries.at(-1))
+    assert.equal(query.get('tests'), tests); assert.equal(query.get('model'), 'model+v2&private'); assert.equal(query.get('operation'), 'transcription')
+  }
+  assert.equal(usageCalls.length, legacyRequests, 'filtros de chamadas independentes das análises')
+  callMode = 'empty'; await p.getByRole('button', { name: 'Consultar chamadas', exact: true }).click()
+  await p.getByText('Nenhuma chamada registrada para esses filtros.').waitFor()
+  callMode = 'missing'; await p.getByRole('button', { name: 'Consultar chamadas', exact: true }).click()
+  await p.getByText('Registro de chamadas não instalado.', { exact: true }).waitFor()
+  assert.equal(await callsPanel.locator('.ia-stats').count(), 0)
+  callMode = 'error'; await p.getByRole('button', { name: 'Consultar chamadas', exact: true }).click()
+  await p.getByText('Não foi possível consultar as chamadas. Tente novamente.', { exact: true }).waitFor()
+  assert.equal(await callsPanel.locator('.ia-stats').count(), 0)
+  assert.equal((await callsPanel.innerText()).includes('secret-call-error'), false)
+  callMode = 'normal'; await p.getByRole('button', { name: 'Consultar chamadas', exact: true }).click()
+  await callsPanel.getByText('Tentativas registradas', { exact: true }).waitFor()
   await p.locator('#ia-from').focus(); await p.keyboard.press('Tab')
   assert.notEqual(await p.evaluate(() => document.activeElement.tagName), 'BODY')
   await p.locator('#ia-module').selectOption('studio'); await p.getByRole('button', { name: 'Aplicar filtros', exact: true }).click()
   await p.getByText('Histórico não disponível para o módulo ou provedor selecionado.', { exact: true }).waitFor()
-  assert.equal(await p.locator('.ia-stats').count(), 0)
+  assert.equal(await p.locator('[aria-labelledby="usage-heading"] .ia-stats').count(), 0)
   await p.locator('#ia-module').selectOption(''); mode = 'empty'; await p.getByRole('button', { name: 'Aplicar filtros', exact: true }).click()
   await p.getByText('Nenhuma análise registrada para esses filtros.').waitFor()
   mode = 'missing'; await p.getByRole('button', { name: 'Aplicar filtros', exact: true }).click()
@@ -90,7 +172,7 @@ try {
     await p.locator('#usage-heading').scrollIntoViewIfNeeded()
     await p.screenshot({ path: process.env.IA_SCREENSHOTS + '/ia-desktop.png' })
     await p.setViewportSize({ width: 390, height: 844 })
-    await p.locator('.ia-stats').scrollIntoViewIfNeeded()
+    await p.locator('[aria-labelledby="usage-heading"] .ia-stats').scrollIntoViewIfNeeded()
     await p.screenshot({ path: process.env.IA_SCREENSHOTS + '/ia-mobile.png' })
   }
   assert.deepEqual(errors, [])
@@ -104,5 +186,5 @@ try {
   assert.equal(await q.getByText('IA e Consumo', { exact: true }).count(), 0)
   assert.deepEqual(forbiddenCalls, [])
   await nonAdmin.close()
-  console.log('IA e Consumo: responsive themes, filters, empty/missing/error, keyboard and admin guard OK')
+  console.log('IA e Consumo: calls/tokens/currencies/coverage, manual catalog tests/recording warning, responsive themes/contrast, filters/empty/missing/error, keyboard/admin guard OK')
 } finally { await browser.close() }

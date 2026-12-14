@@ -49,6 +49,14 @@ public sealed class IaInventory(IConfiguration config, IOptions<CursorOptions> c
         if (conversion != ConversionProvider.AzureOpenAI) result.Add(azure);
         result.Add(new("pesquisas", "pesquisas", "Agente de pesquisas da Biblioteca", "xai", null, "legado", "indisponivel",
             "Acesso ao serviço Flask legado; modelo e disponibilidade operacional não verificados pela API .NET."));
-        return result.ToArray();
+        return result.Select(item => item with {
+            UsageHistory = item.Id != "pesquisas" && item.Provider is "cursor" or "openai" or "xai" ? "chamadas" : "indisponivel",
+            Tokens = item.Id != "pesquisas" && item.Provider is "cursor" or "openai" or "xai" ? "conforme_provedor" : "nao_registrados",
+            Costs = item.Id != "pesquisas" && item.Provider is "cursor" or "openai" or "xai" ? "conforme_provedor" : "nao_registrados",
+            CanTest = item.Id != "pesquisas" && item.Provider is "cursor" or "openai" or "xai",
+            TestNote = item.Id != "pesquisas" && item.Provider is "cursor" or "openai" or "xai"
+                ? "Consulta autenticada ao catálogo, sem geração de conteúdo. Não comprova execução ou áudio."
+                : "Sem teste autenticado disponível para esta integração."
+        }).ToArray();
     }
 }

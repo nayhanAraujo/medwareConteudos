@@ -10,6 +10,7 @@ namespace ConversorHtml.Application.Services;
 /// </summary>
 public class WhisperTranscriptionService : ITranscriptionService
 {
+    private readonly IAiUsageRecorder? _usage;
     private readonly VoiceOptions _options;
     private readonly ILogger<WhisperTranscriptionService> _logger;
     private readonly HttpClient _httpClient;
@@ -17,8 +18,9 @@ public class WhisperTranscriptionService : ITranscriptionService
     public WhisperTranscriptionService(
         IOptions<VoiceOptions> options,
         ILogger<WhisperTranscriptionService> logger,
-        HttpClient httpClient)
+        HttpClient httpClient, IAiUsageRecorder? usage = null)
     {
+        _usage = usage;
         _options = options.Value;
         _logger = logger;
         _httpClient = httpClient;
@@ -49,18 +51,32 @@ public class WhisperTranscriptionService : ITranscriptionService
         };
         request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey);
 
-        var response = await _httpClient.SendAsync(request, cancellationToken);
-        var body = await response.Content.ReadAsStringAsync(cancellationToken);
-
-        if (!response.IsSuccessStatusCode)
+        var attempt = new AiProviderAttempt(_usage, "studio", "openai", "transcricao", _options.WhisperModel);
+        var outcome = AiUsageOutcome.Failed;
+        System.Text.Json.JsonDocument? doc = null;
+        string? responseId = null;
+        try
         {
-            _logger.LogError("Whisper falhou: {Body}", body);
-            throw new InvalidOperationException($"Transcrição falhou: {body}");
+            using var response = await _httpClient.SendAsync(request, cancellationToken);
+            responseId = response.Headers.TryGetValues("x-request-id", out var ids) ? ids.FirstOrDefault() : null;
+            var body = await response.Content.ReadAsStringAsync(cancellationToken);
+            try { doc = System.Text.Json.JsonDocument.Parse(body); }
+            catch (System.Text.Json.JsonException) when (!response.IsSuccessStatusCode) { }
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogError("Whisper falhou: HTTP {Status}", (int)response.StatusCode);
+                throw new InvalidOperationException("Transcrição falhou no provedor.");
+            }
+            outcome = AiUsageOutcome.Succeeded;
+            return doc!.RootElement.GetProperty("text").GetString()?.Trim()
+                ?? throw new InvalidOperationException("Whisper retornou texto vazio.");
         }
-
-        using var doc = System.Text.Json.JsonDocument.Parse(body);
-        return doc.RootElement.GetProperty("text").GetString()?.Trim()
-               ?? throw new InvalidOperationException("Whisper retornou texto vazio.");
+        catch (OperationCanceledException) { outcome = AiUsageOutcome.Cancelled; throw; }
+        finally
+        {
+            await attempt.CompleteAsync(outcome, doc?.RootElement ?? default, responseId, snakeCase: true);
+            doc?.Dispose();
+        }
     }
 
     private static string GuessExtension(string mimeType) => mimeType.ToLowerInvariant() switch

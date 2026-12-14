@@ -1,7 +1,8 @@
 namespace MdwConteudos.Api.Modules.IaConsumo;
 
 public sealed record IaIntegration(string Id, string Module, string Purpose, string Provider, string? Model,
-    string Status, string History, string Note, string Tokens = "nao_registrados", string Costs = "nao_registrados");
+    string Status, string History, string Note, string Tokens = "nao_registrados", string Costs = "nao_registrados",
+    bool CanTest = false, string? TestNote = null, string? UsageHistory = null);
 public sealed class IaUsageQuery
 {
     public DateOnly? From { get; set; }
