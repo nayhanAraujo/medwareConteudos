@@ -41,7 +41,7 @@ test('Vínculos, criação de linha e estilo em uma proposta reversível',()=>{
   assert.deepEqual(writeMrd(doc,'ux'),before)
 })
 
-import { relativeMeasure } from '../utils/mrdRelative.ts'
+import { namedMeasureEdit, relativeMeasure } from '../utils/mrdRelative.ts'
 test('Inserção acima exige escolha entre homônimos e preserva a linha antiga',()=>{
   const doc=matrix()
   const page=doc.pages[3]!
@@ -61,4 +61,33 @@ test('Referência estrutural só reproduz palavras da instrução',()=>{
   const data=JSON.stringify(printContext(doc,source,{page:1,index:1,row:0,col:1},'Edite o Rotulo privado'))
   assert.match(data,/Rotulo privado/)
   assert.doesNotMatch(data,/Rótulo privado|Texto reservado/)
+})
+
+test('Comandos por nome movem uma linha completa e permitem revisar antes de excluir',()=>{
+  const doc=createMrd(source)
+  const page=doc.pages[3]!
+  const left=tableElement([['Aorta','<<VR_AO_SEIOS>>','mm'],['Átrio esquerdo','<<VR_AE>>','mm']],70,250,240)
+  const right=tableElement([['Outra medida','','ml'],['Ventrículo','','mm']],340,250,240)
+  page.elements.push(left,right)
+  const selection={page:page.number,index:-1,row:-1,col:-1}
+  const transfer=namedMeasureEdit('Mova “Átrio esquerdo” abaixo de “Ventrículo”.',doc,source,selection)!
+  const {next,changes}=reviewPrint(doc,source,transfer)
+  assert.equal(left.cells!.length,2)
+  const reopened=readMrd(writeMrd(next,'ux'),'ux')
+  const [from,to]=reopened.pages[3]!.elements.filter(e=>e.cells)
+  assert.deepEqual(from!.cells,[['Aorta','<<VR_AO_SEIOS>>','mm']])
+  assert.deepEqual(to!.cells![2],['Átrio esquerdo','<<VR_AE>>','mm'])
+  assert.match(changes[0]!,/Mover Átrio esquerdo.+Ventrículo/)
+
+  const reposition=namedMeasureEdit('Mova VR_AE acima da Aorta',doc,source,selection)!
+  const relocated=reviewPrint(doc,source,reposition).next
+  assert.equal(relocated.pages[3]!.elements.find(e=>e.cells)!.cells![0]![0],'Átrio esquerdo')
+
+  const removal=namedMeasureEdit('Exclua o átrio esquerdo da tabela',doc,source,selection)!
+  assert.match(reviewPrint(doc,source,removal).changes[0]!,/Remover.*Átrio esquerdo/)
+  assert.equal(namedMeasureEdit('Remova a linha selecionada',doc,source,selection),undefined)
+  right.cells![0]![0]='Aorta'
+  assert.throws(()=>namedMeasureEdit('Exclua Aorta',doc,source,selection),/mais de uma linha/)
+  assert.throws(()=>namedMeasureEdit('Mova Aorta acima de desconhecido',doc,source,
+    {...selection,index:page.elements.indexOf(left),row:0}),/referência de destino/)
 })

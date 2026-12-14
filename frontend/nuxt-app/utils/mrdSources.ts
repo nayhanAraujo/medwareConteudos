@@ -40,7 +40,7 @@ function catalog(local: MrdField[], native: MrdField[], body: string) {
 export function standaloneMrdSource(name: string, target: MrdSource['target'], doc: MrdDocument): MrdSource {
   const source: MrdSource = { name, target, fields: catalog([], target === 'ux' ? uxNative : flexNative, '') }
   const custom = unknownMrd(doc, source)
-  for (const key of custom) source.fields.push({ name: key, label: key, group: 'Do impresso' })
+  for (const key of custom) source.fields.push({ name: key, label: key, group: 'Do impresso', unlinked:true })
   if (custom.length) source.warnings = ['As variáveis próprias do impresso precisam ser conferidas no modelo de origem.']
   return source
 }
@@ -57,7 +57,7 @@ export function uxMrdSource(name: string, json: string, revision?: number|string
   const root = JSON.parse(json)
   if (!Array.isArray(root?.camposScript)) throw new Error('A revisão não contém campos do modelo.')
   const rows: Record<string,unknown>[] = root.camposScript.filter((f:unknown)=>f && typeof f==='object')
-  const groups = new Map(rows.filter(f=>f.tipo==='etiqueta').map(f=>[token(f.nome),text(f.descricao)||text(f.nome)]))
+  const groups = new Map(rows.filter(f=>f.tipo==='etiqueta').map((f,order)=>[token(f.nome),{title:text(f.descricao)||text(f.nome),order}]))
   const local: MrdField[] = []
   let body = ''
   for (const field of rows) {
@@ -66,9 +66,12 @@ export function uxMrdSource(name: string, json: string, revision?: number|string
       body = printText(text(field.valorPadrao))
       continue
     }
-    if (!/^[\p{L}\d_]+$/u.test(key) || !/^(numero|textoCurto|textoLongo|texto|data|check|combo|label)$/i.test(text(field.tipo))) continue
+    if (field.imprimir===false || field.imprimir===0 || field.imprimir==='0') continue
+    if (!/^[\p{L}\d_]+$/u.test(key) || !/^(numero|textoCurto|textoLongo|texto|data|check|radio|combo|label)$/i.test(text(field.tipo))) continue
+    const section=token(field.etiquetaPai)
+    const group=groups.get(section)
     local.push({name:'VR_'+key,label:text(field.descricao)||key,unit:text(field.medida),
-      group:groups.get(token(field.etiquetaPai)) || text(field.etiquetaPai) || 'Modelo',measure:field.tipo==='numero'})
+      section,sectionOrder:group?.order,group:group?.title || text(field.etiquetaPai) || 'Sem seção',measure:text(field.tipo).toLowerCase()==='numero'})
   }
   return {target:'ux',name,revision,body,fields:catalog(local,uxNative,body)}
 }

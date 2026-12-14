@@ -83,8 +83,8 @@ function trackSizes(e:MrdElement,axis:'row'|'col'):number[] {
 export const gridWidths=(e:MrdElement):number[]=>trackSizes(e,'col')
 export const gridHeights=(e:MrdElement):number[]=>trackSizes(e,'row')
 
-type GridAction='before'|'after'|'duplicate'|'remove'|'up'|'down'
-export function changeGrid(e:MrdElement,axis:'row'|'col',action:GridAction,pos:number):void {
+type GridAction='before'|'after'|'duplicate'|'remove'|'up'|'down'|'reorder'
+export function changeGrid(e:MrdElement,axis:'row'|'col',action:GridAction,pos:number,destination?:number):void {
   if (e.kind!=='table'||!e.cells?.length||!e.cells[0]?.length) throw Error('Selecione uma tabela válida.')
   const table=uxObject(e)?.tabela
   if (e.raw && !table) throw Error('A estrutura de tabelas Flex importadas é protegida.')
@@ -99,8 +99,8 @@ export function changeGrid(e:MrdElement,axis:'row'|'col',action:GridAction,pos:n
   if (inserts) entries.splice(action==='before'?pos:pos+1,0,{...selected,blank:action!=='duplicate',inserted:true})
   else if (action==='remove') entries.splice(pos,1)
   else {
-    const dest=pos+(action==='up'?-1:1)
-    if (dest<0 || dest>=count) return
+    const dest=action==='reorder'?destination!:pos+(action==='up'?-1:1)
+    if (!Number.isInteger(dest) || dest<0 || dest>=count || dest===pos) return
     entries.splice(pos,1)
     entries.splice(dest,0,selected)
   }

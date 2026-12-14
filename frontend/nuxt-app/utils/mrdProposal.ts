@@ -1,11 +1,14 @@
 import type { MrdDocument, MrdSource } from './mrdTypes.ts'
 import { editGrid } from './mrdLayout.ts'
+import { changeGrid } from './mrdGrid.ts'
 import { checkMrd } from './mrdCodec.ts'
 import { cloneMrd, fitTable, layoutIssues, marker, placeElement, repeatedDoctor, textElement, unknownMrd } from './mrdActions.ts'
 
 export interface Selection {page:number; index:number; row:number; col:number}
 interface Operation extends Partial<Selection> {
   action:string
+  destination?:Selection
+  after?:boolean
   axis?:'row'|'col'
   value?:string
   x?:number
@@ -74,6 +77,29 @@ export function reviewPrint(doc:MrdDocument,source:MrdSource,proposal:Proposal) 
     const e=p.elements[op.index!]
     if(!Number.isInteger(op.index)||!e||e.kind==='other') throw Error('Elemento inválido ou protegido.')
     const label=region(p.number)+' · objeto '+(op.index!+1)
+    if(op.action==='move-measure') {
+      const destination=op.destination!
+      const targetPage=next.pages.find(page=>page.number===destination.page)
+      const target=targetPage?.elements[destination.index]
+      const row=op.row!
+      const values=e.cells?.[row]
+      const anchor=target?.cells?.[destination.row]
+      if(!targetPage || !target || !values || !anchor || e.kind!=='table' || target.kind!=='table')
+        throw Error('Não foi possível localizar as linhas da movimentação.')
+      if(e===target) {
+        if(row===destination.row) throw Error('Escolha outra linha como destino.')
+        const position=destination.row+Number(op.after)-Number(row<destination.row)
+        if(position===row) throw Error('A medida já está na posição pedida.')
+        changeGrid(e,'row','reorder',row,position)
+      } else {
+        if(values.length!==anchor.length) throw Error('As tabelas precisam ter o mesmo número de colunas para transferir a linha completa.')
+        editGrid(next,p,e,'row','remove',row)
+        editGrid(next,targetPage,target,'row',op.after?'after':'before',destination.row)
+        target.cells![destination.row+Number(op.after)]=values
+      }
+      changes.push('Mover '+values[0]+' · '+label+' · linha '+(row+1)+' → '+region(destination.page)+' · objeto '+(destination.index+1)+' · '+(op.after?'depois':'antes')+' de '+anchor[0])
+      continue
+    }
     if(op.action==='set') {
       const value=content(op.value,source)
       if(e.cells) {
@@ -107,8 +133,9 @@ export function reviewPrint(doc:MrdDocument,source:MrdSource,proposal:Proposal) 
       if(!Object.hasOwn(actions,op.action)||!['col','row'].includes(op.axis!)) throw Error('Ação de tabela inválida.')
       const action=op.action as keyof typeof actions
       const pos=op.axis==='row'?op.row!:op.col!
+      const rowName=op.axis==='row'?e.cells?.[pos]?.[0]:undefined
       editGrid(next,p,e,op.axis!,action,pos)
-      changes.push(label+' · '+actions[action]+' · '+(op.axis==='row'?'linha ':'coluna ')+(pos+1))
+      changes.push(label+' · '+actions[action]+' · '+(op.axis==='row'?'linha ':'coluna ')+(pos+1)+(rowName?' · '+rowName:''))
     }
   }
   for (const p of next.pages) {

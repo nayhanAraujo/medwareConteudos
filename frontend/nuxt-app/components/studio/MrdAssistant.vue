@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, inject, ref, shallowRef, watch, onBeforeUnmount } from 'vue'
-import { relativeMeasure } from '../../utils/mrdRelative'
+import { computed, inject, nextTick, ref, shallowRef, watch, onBeforeUnmount } from 'vue'
+import { printExamples } from '../../utils/mrdHelp'
+import { namedMeasureEdit, relativeMeasure } from '../../utils/mrdRelative'
 import Btn from './DsButton.vue'
 import { useSpeechRecognition } from '../../composables/useSpeechRecognition'
 import type { MrdSource, MrdDocument } from '../../utils/mrdTypes'
-import { marker, proposePrint, unknownMrd } from '../../utils/mrdActions'
+import { fold, marker, proposePrint, unknownMrd } from '../../utils/mrdActions'
 import { printContext, reviewPrint, type Proposal } from '../../utils/mrdProposal'
 
 const props=defineProps<{visible?:boolean;source:MrdSource;doc:MrdDocument;pageIndex:number;index:number;row:number;col:number}>()
@@ -78,6 +79,38 @@ const tip=computed(()=>{
   return 'Selecione um texto, tabela ou elemento do modelo e use o assistente para editá-lo.'
 })
 
+const helpOpen=ref(false)
+const helpQuery=ref('')
+const helpSearch=ref<HTMLInputElement>()
+const helpTrigger=ref<HTMLElement>()
+const examples=computed(()=>printExamples(props.doc,props.source,selection.value)
+  .sort((a,b)=>Number(!!b.relevant)-Number(!!a.relevant)))
+const helpGroups=computed(()=>{
+  const query=fold(helpQuery.value.trim())
+  const groups=new Map<string,ReturnType<typeof printExamples>>()
+  for(const example of examples.value) {
+    if(!fold([example.category,example.title,example.prompt,example.mode].join(' ')).includes(query)) continue
+    if(!groups.has(example.category)) groups.set(example.category,[])
+    groups.get(example.category)!.push(example)
+  }
+  return [...groups]
+})
+const dictationExample=computed(() => examples.value.find(example=>example.spoken)?.spoken ?? (selected.value?.kind==='text'
+  ? 'Centralize o texto selecionado e coloque em negrito.'
+  : selected.value?.cells
+    ? 'Use a variável do nome do paciente na célula selecionada.'
+    : 'Revise os vínculos do impresso.'))
+function toggleHelp() {
+  helpOpen.value=!helpOpen.value
+  if(helpOpen.value) helpQuery.value=''
+  nextTick(()=>helpOpen.value ? helpSearch.value?.focus() : helpTrigger.value?.querySelector('button')?.focus())
+}
+function useExample(prompt:string) {
+  accepting=false
+  instruction.value=prompt
+  helpOpen.value=false
+  nextTick(()=>promptInput.value?.focus())
+}
 async function generate(audit=false,binding='') {
   if(pending.value||isListening.value) return
   accepting=false
@@ -88,6 +121,12 @@ async function generate(audit=false,binding='') {
   pending.value=true
   try {
     const {doc,source,pageIndex}=props
+    const named=!audit && namedMeasureEdit(text,doc,source,selection.value)
+    if(named) {
+      review.value=reviewPrint(doc,source,named)
+      feedback.value=named.summary
+      return
+    }
     const local=!audit && relativeMeasure(text,doc,source,selection.value,binding)
     if(local) {
       feedback.value=local.summary
@@ -130,6 +169,27 @@ function apply() {
     <div class="composer">
     <h2><i class="bi bi-stars" aria-hidden="true"/> Assistente de Impressão</h2>
     <p>Edite, otimize e gere conteúdo para o modelo.</p>
+    <div class="help-trigger" ref="helpTrigger">
+      <Btn variant="secondary" icon="bi-question-circle" :aria-expanded="helpOpen" aria-controls="mrd-command-help" @click="toggleHelp">O que posso fazer?</Btn>
+    </div>
+    <div v-if="helpOpen" id="mrd-command-help" class="command-help" role="region" aria-label="Guia de comandos"
+      @keydown.esc.stop.prevent="toggleHelp">
+      <label>Buscar comandos
+        <input ref="helpSearch" v-model="helpQuery" type="search" placeholder="Ex. tabelas, medidas ou local">
+      </label>
+      <p>Escolha um exemplo para preencher a instrução. Depois, gere e revise a proposta.</p>
+      <p><strong>Para ditar</strong>, use o microfone e diga “{{ dictationExample }}”.</p>
+      <template v-for="[category, examples] in helpGroups" :key="category">
+        <h3>{{ category }}</h3>
+        <button v-for="example in examples" :key="example.prompt" type="button" class="example"
+          :disabled="pending || isListening || !!review" @click="useExample(example.prompt)">
+          <strong>{{ example.title }}</strong>
+          <span>{{ example.prompt }}</span>
+          <small>{{ example.mode }}</small>
+        </button>
+      </template>
+      <p v-if="!helpGroups.length" role="status">Nenhum comando encontrado.</p>
+    </div>
     <div class="prompt">
       <textarea ref="promptInput" v-model="instruction" aria-label="Instrução para a IA" rows="3" maxlength="4000"
         placeholder="Ex. Adicione o volume do AE abaixo do átrio esquerdo" :readonly="isListening"
@@ -200,4 +260,13 @@ textarea{display:block;width:100%;resize:vertical;min-height:94px;box-sizing:bor
 [role=status],ul{font-size:13px;margin-top:6px}
 ul{list-style:disc;padding-left:17px}
 .choice,[role=status] button{display:block;color:var(--color-ds-primary-accent);text-align:left;cursor:pointer;text-decoration:underline;padding:5px}
+.command-help{display:grid;gap:7px;margin:8px 0;padding:10px;border:1px solid var(--color-ds-border);border-radius:10px;background:var(--color-ds-surface-elevated)}
+.help-trigger{margin:8px 0}
+.command-help label{display:grid;gap:4px;font-size:13px}
+.command-help input{min-height:44px;border:1px solid var(--color-ds-border);border-radius:7px;padding:6px 9px;background:var(--color-ds-surface);color:inherit}
+.command-help h3{font-size:13px;font-weight:700;margin-top:4px}
+.example{display:grid;min-height:44px;gap:3px;padding:8px;text-align:left;overflow-wrap:anywhere;border:1px solid var(--color-ds-border);border-radius:7px;font-size:13px;color:inherit}
+.example:not(:disabled):hover{background:var(--color-ds-primary-light)}
+.example:disabled{opacity:.6}
+.example small{color:var(--color-ds-primary-accent)}
 </style>

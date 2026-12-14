@@ -3,11 +3,11 @@ import { reactive, computed, ref, shallowRef, nextTick, onMounted, onBeforeUnmou
 import { onBeforeRouteLeave } from 'vue-router'
 import { useStudioSwal } from '../../composables/useStudioSwal'
 import { editGrid, fitBelow } from '../../utils/mrdLayout'
-import { measureCatalog } from '../../utils/mrdRelative'
+import { printableCatalog } from '../../utils/mrdRelative'
 import MrdAssistant from './MrdAssistant.vue'
 import { elementStyle, cellStyle, gridWidths, gridHeights, changeGrid } from '../../utils/mrdGrid'
 import Btn from './DsButton.vue'
-import type { MrdSource, MrdElement, MrdDocument } from '../../utils/mrdTypes'
+import type { MrdField, MrdSource, MrdElement, MrdDocument } from '../../utils/mrdTypes'
 import { createMrd, readMrd, writeMrd, checkMrd } from '../../utils/mrdCodec'
 import { paginatePreview, repeatedDoctor, printBounds, placeElement, layoutIssues, cloneMrd, downloadName, fitTable, fold, marker, measureProposal, pageLabel, sampleText, suggestMeasures, tableElement, textElement, unknownMrd } from '../../utils/mrdActions'
 
@@ -29,8 +29,10 @@ async function associate(event:Event) {
   loadingCatalog.value=true
   catalogError.value=''
   try {
-    source.fields=await measureCatalog(file,originalSource)
+    source.fields=await printableCatalog(file,originalSource)
     linkedModel.value=file.name
+    variableTab.value=2
+    query.value=''
   } catch(error) {
     catalogError.value=error instanceof Error && !(error instanceof SyntaxError) ? error.message : 'Modelo inválido.'
   } finally { loadingCatalog.value=false }
@@ -76,7 +78,40 @@ const problems = computed(() => {
   try { return [...layoutIssues(doc.value),...checkMrd(doc.value,source.target)] }
   catch (err) { return [String(err)] }
 })
-const filtered = computed(() => source.fields.filter(f => fold([f.name,f.label,f.group].join(' ')).includes(fold(query.value))))
+const variableTab=ref(0)
+const variableTabs=['Todas','Sistema','Modelo','Sem vínculo']
+const modelFields=computed(()=>source.fields.filter(f=>!f.native && !f.unlinked))
+const variableLists=computed(()=>{
+  const system=source.fields.filter(f=>f.native)
+  const model=modelFields.value
+  const unresolved:MrdField[]=unknownMrd(doc.value,{...source,fields:[...system,...model]})
+    .filter(name=>name!=='LAUDODESCRITIVO')
+    .map(name=>({name,label:name,unlinked:true}))
+  return [[...model,...system,...unresolved],system,model,unresolved]
+})
+const filtered=computed(()=>variableLists.value[variableTab.value]!.filter(f=>
+  fold([f.name,f.label,f.group,f.unit].join(' ')).includes(fold(query.value.trim()))))
+const sections=computed(()=>{
+  if(variableTab.value!==2) return [{id:'all',title:'',fields:filtered.value}]
+  const groups=new Map<string,{id:string,title:string,order:number,fields:MrdField[]}>()
+  for(const f of filtered.value) {
+    const title=f.group || 'Sem seção'
+    const id=f.section ?? title
+    if(!groups.has(id)) groups.set(id,{id,title,order:f.sectionOrder ?? Infinity,fields:[]})
+    groups.get(id)!.fields.push(f)
+  }
+  return [...groups.values()].sort((a,b)=>a.order-b.order)
+})
+function switchVariableTab(event:KeyboardEvent) {
+  const current=variableTab.value
+  const last=variableTabs.length-1
+  const keys:Record<string,number>={ArrowRight:(current+1)%(last+1),ArrowLeft:current?current-1:last,Home:0,End:last}
+  if(!Object.hasOwn(keys,event.key)) return
+  event.preventDefault()
+  variableTab.value=keys[event.key]!
+  const tabs=event.currentTarget as HTMLElement
+  nextTick(()=>tabs.querySelectorAll<HTMLButtonElement>('button')[variableTab.value]?.focus())
+}
 const candidates = computed(() => suggestMeasures(doc.value,source))
 const picking = ref(false), choices = ref<string[]>([])
 const selectedFields = computed(() => candidates.value.filter(f => choices.value.includes(f.name)))
@@ -382,6 +417,30 @@ async function download() {
     saved.value=JSON.stringify(doc.value)
   } catch(err) {toast(err instanceof Error?err.message:String(err),'error')}
 }
+const workspace=ref<HTMLElement>()
+const inspectorWidth=ref<number>()
+const defaultInspectorWidth=()=>workspace.value?.querySelector('.inspector')?.getBoundingClientRect().width ?? 420
+function setInspectorWidth(width:number) {
+  inspectorWidth.value=Math.max(320,Math.min(600,Math.round(width)))
+}
+function resizeInspector(event:PointerEvent) {
+  if(event.button!==0) return
+  const handle=event.currentTarget as HTMLElement
+  const startWidth=defaultInspectorWidth()
+  const startX=event.clientX
+  handle.setPointerCapture(event.pointerId)
+  const move=(point:PointerEvent)=>setInspectorWidth(startWidth+startX-point.clientX)
+  const stop=()=>handle.removeEventListener('pointermove',move)
+  handle.addEventListener('pointermove',move)
+  handle.addEventListener('lostpointercapture',stop,{once:true})
+}
+function resizeInspectorKey(event:KeyboardEvent) {
+  if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return
+  event.preventDefault()
+  event.stopPropagation()
+  const width=defaultInspectorWidth()
+  setInspectorWidth(event.key==='Home'?320:event.key==='End'?600:width+(event.key==='ArrowLeft'?20:-20))
+}
 let observer:ResizeObserver, previous:HTMLElement|null, overflow:string
 onMounted(()=>{
   previous=document.activeElement as HTMLElement
@@ -472,7 +531,7 @@ watch([preview, sheetIndex, pageCount], () => {
         <div v-if="unknown.length">Origem a confirmar — {{ unknown.join(', ') }}</div>
         <div v-for="warning in source.warnings" :key="warning">{{ warning }}</div>
       </details>
-      <div class="workspace" :class="{preview}">
+      <div ref="workspace" class="workspace" :class="{preview}" :style="inspectorWidth ? {'--inspector-width':inspectorWidth+'px'} : undefined">
         <aside v-if="!preview" class="library" :class="{shown:panel==='elements'}">
           <div class="catalog">
           <h2>Inserir</h2>
@@ -493,12 +552,24 @@ watch([preview, sheetIndex, pageCount], () => {
           </template>
           <template v-else>
             <h2>Variáveis</h2>
+            <div class="variable-tabs" role="tablist" aria-label="Origem das variáveis" @keydown="switchVariableTab">
+              <button v-for="(name,i) in variableTabs" :id="'mrd-origin-'+i" :key="name" type="button" role="tab"
+                :tabindex="variableTab===i?0:-1" :aria-selected="variableTab===i" aria-controls="mrd-variables" @click="variableTab=i">
+                {{ name }} <b>{{ variableLists[i]?.length }}</b>
+              </button>
+            </div>
             <input v-model="query" type="search" aria-label="Pesquisar variáveis" placeholder="Buscar nome ou variável">
             <p>{{ item?.cells || item?.kind==='text'?'Substituir texto ou célula selecionada':'Inserir como novo texto' }}</p>
-            <button v-for="f in filtered" :key="f.name" type="button" class="field" @click="insertVariable(f.name)">
-              {{ f.label }}<small>{{ f.group || (f.native?'Sistema':'Modelo') }} · {{ f.name }}</small>
-            </button>
-            <p v-if="!filtered.length">Nenhuma variável encontrada.</p>
+            <div id="mrd-variables" role="tabpanel" :aria-labelledby="'mrd-origin-'+variableTab">
+              <section v-for="group in sections" :key="group.id">
+                <h3 v-if="group.title">{{ group.title }} · {{ group.fields.length }}</h3>
+                <button v-for="f in group.fields" :key="f.name" type="button" class="field" @click="insertVariable(f.name)">
+                  {{ f.label }} {{ f.unit }}
+                  <small>{{ f.unlinked?'Sem vínculo':(variableTab===2?'':(f.native?'Sistema':'Modelo')+' · ')+f.name }}</small>
+                </button>
+              </section>
+              <p v-if="!filtered.length" role="status">Nenhuma variável encontrada.</p>
+            </div>
           </template>
           </div>
         </aside>
@@ -531,6 +602,9 @@ watch([preview, sheetIndex, pageCount], () => {
           <span aria-live="polite">{{ current+1 }} / {{ pageCount }}</span>
           <button type="button" aria-label="Próxima página" :disabled="current+1>=pageCount" @click="turnPage(1)"><i class="bi bi-chevron-right" aria-hidden="true"/></button>
         </div>
+        <div class="inspector-resize" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Ajustar largura do painel lateral"
+          aria-valuemin="320" aria-valuemax="600" :aria-valuenow="inspectorWidth ?? undefined"
+          @pointerdown="resizeInspector" @keydown="resizeInspectorKey" />
         <aside class="inspector" :class="{shown:panel==='properties'}">
           <template v-if="preview">
             <h2>Prévia de impressão</h2>
@@ -544,9 +618,9 @@ watch([preview, sheetIndex, pageCount], () => {
               <Btn variant="secondary" icon="bi-sliders" :aria-pressed="tab==='properties'" @click="tab='properties'">Propriedades</Btn>
             </div>
           <div v-if="initialDocument && tab==='assistant' && panel!=='elements'" class="p-2 text-sm">
-            <input ref="modelPicker" type="file" hidden aria-label="Modelo de medidas" :accept="source.target==='ux'?'.json':'.dll'" @change="associate">
+            <input ref="modelPicker" type="file" hidden aria-label="Modelo de laudo" :accept="source.target==='ux'?'.json':'.dll'" @change="associate">
             <Btn variant="secondary" :loading="loadingCatalog" @click="modelPicker?.click()">Associar modelo {{ source.target==='ux'?'Modo Texto':'Flex' }}</Btn>
-            <p v-if="linkedModel" role="status">{{ linkedModel }} · {{ source.fields.filter(f=>f.measure).length }} {{ source.fields.filter(f=>f.measure).length===1?'medida':'medidas' }}</p>
+            <p v-if="linkedModel" role="status">{{ linkedModel }} · {{ modelFields.length }} {{ modelFields.length===1?'campo':'campos' }} · {{ source.fields.filter(f=>f.measure).length }} {{ source.fields.filter(f=>f.measure).length===1?'medida':'medidas' }}</p>
             <p v-if="catalogError" role="alert">{{ catalogError }}</p>
           </div>
           <MrdAssistant v-show="tab==='assistant'" :visible="tab==='assistant' && panel!=='elements'"  class="print-assistant" :source="source" :doc="doc"
@@ -621,7 +695,7 @@ h2{font-size:16px;margin:6px 0}
 .heading{font-size:26px;color:var(--color-ds-primary-accent)}
 small{font:12px/1.45 Inter,sans-serif;color:var(--color-ds-muted)}
 h1 small{border-radius:5px;padding:4px 7px;background:var(--color-ds-primary-light);color:var(--color-ds-primary-accent)}
-.workspace{flex:1;min-height:0;display:grid;--left:clamp(240px,16.3vw,280px);--right:clamp(360px,28vw,480px);grid-template-columns:var(--left) minmax(0,1fr) var(--right);grid-template-rows:minmax(0,1fr);position:relative}
+.workspace{flex:1;min-height:0;display:grid;--left:clamp(240px,16.3vw,280px);--right:var(--inspector-width,clamp(360px,28vw,480px));grid-template-columns:var(--left) minmax(0,1fr) var(--right);grid-template-rows:minmax(0,1fr);position:relative}
 .workspace.preview{--left:0px;grid-template-columns:minmax(0,1fr) var(--right)}
 aside{display:flex;flex-direction:column;gap:10px;overflow:auto;overscroll-behavior:contain;background:var(--color-ds-surface-elevated);padding:14px;border-inline:1px solid var(--color-ds-border)}
 aside>*{flex:none}
@@ -644,7 +718,7 @@ aside>*{flex:none}
 .mrd .notice{padding:0 14px;border-left:0;flex:none}
 .notice summary{padding:9px 0}
 main{background:color-mix(in srgb,var(--color-ds-page),var(--color-ds-primary) 5%)!important}
-@media(min-width:1440px){.workspace{--right:clamp(420px,28vw,480px)}}
+@media(min-width:1440px){.workspace{--right:var(--inspector-width,clamp(420px,28vw,480px))}}
 .mrd .field{border:1px solid transparent;background:transparent;color:inherit;font:inherit;width:100%}
 .mrd .field:hover,.mrd .field[aria-pressed=true]{background:var(--color-ds-primary-light);border-color:var(--color-ds-border)}
 .mrd :deep(button){padding-inline:10px}
@@ -657,7 +731,12 @@ input:not([type=checkbox],[type=file]),select,textarea{border-radius:7px;padding
 input:not([type=checkbox]),textarea{width:100%}
 select{max-width:230px}
 textarea{resize:vertical}
-.field{display:block;text-align:left;overflow-wrap:anywhere;padding:7px;border-radius:7px;cursor:pointer;min-height:44px}
+.variable-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+.variable-tabs button{display:flex;align-items:center;justify-content:space-between;gap:2px;min-height:38px;padding:4px 6px;font-size:12px;border:1px solid var(--color-ds-field-border);border-radius:8px;cursor:pointer}
+.variable-tabs [aria-selected=true]{color:var(--color-ds-primary-accent);border-color:currentColor;background:var(--color-ds-primary-light);font-weight:700}
+.variable-tabs b{font-size:11px;font-variant-numeric:tabular-nums}
+#mrd-variables h3{font-size:12px;font-weight:700;padding:8px 6px;overflow-wrap:anywhere;background:var(--color-ds-primary-light);border-radius:6px}
+.field{display:block;width:100%;text-align:left;overflow-wrap:anywhere;padding:7px;border-radius:7px;cursor:pointer;min-height:44px}
 .field:hover,.field[aria-pressed=true]{background:var(--color-ds-primary-light)}
 .field small{display:block;white-space:pre-wrap}
 p{font-size:13px;color:var(--color-ds-text-secondary)}
@@ -680,8 +759,11 @@ main{overflow:auto;overscroll-behavior:contain;padding-block:18px;background:var
 .cell.active{box-shadow:inset 0 0 0 2px #2068d6}
 summary{cursor:pointer;font-weight:600;color:var(--color-ds-primary-accent);padding:8px 0}
 details[open]>*{margin-bottom:8px}
+.inspector-resize{position:absolute;inset:0 calc(var(--right) - 6px) 0 auto;width:12px;z-index:4;cursor:col-resize;touch-action:none}
+.inspector-resize:hover,.inspector-resize:focus-visible{background:var(--color-ds-primary-light);outline:2px solid var(--color-ds-primary);outline-offset:-2px}
 .mobile{display:none}
 @media(max-width:1199px){
+ .inspector-resize{display:none}
  .pager{left:50%}
  .inspector{width:min(430px,100%)}
  .tabs :deep(button){font-size:12px;padding:4px}

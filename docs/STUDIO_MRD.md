@@ -8,8 +8,19 @@ arquivo Designer Report 1.0 (.mrd) ou MDocumento do LaudosUX (.json) de até
 20 MB. O editor usa as variáveis nativas e os vínculos encontrados no arquivo.
 Confira os vínculos próprios no modelo de origem. Na aba **Assistente de IA**, use **Associar modelo Modo Texto** para ler o
 JSON com camposScript ou **Associar modelo Flex** para ler a DLL correspondente.
-A associação é opcional, local e vale para o impresso aberto. Acrescenta apenas
-as medidas numéricas ao catálogo. Ao trocar de modelo, confira os vínculos anteriores.
+A associação é opcional, local e vale para o impresso aberto. O catálogo aceita números, textos, datas, listas, caixas de seleção, opções
+e rótulos de saída. Campos calculados usam a variável do campo, sem executar
+funções. O corpo descritivo tem vínculo próprio. Botões, títulos de seção e
+campos JSON com impressão desativada ficam fora da lista. Em caso de colisão
+na associação, prevalece a variável do sistema.
+
+As abas **Todas**, **Sistema**, **Modelo** e **Sem vínculo** mostram totais
+por origem. A busca filtra a aba ativa por nome, descrição, unidade ou seção,
+sem alterar os totais. **Modelo** agrupa os campos por etiquetaPai na ordem
+das etiquetas do JSON. Campos sem etiqueta aparecem em **Sem seção**.
+**Sem vínculo** acompanha as referências usadas no impresso sem correspondência
+no catálogo atual. Confira essa aba ao trocar de modelo. A ação **Medidas**
+e a inserção relativa por voz continuam restritas aos campos numéricos.
 
 Por exemplo, digite **Adicione o Volume do AE abaixo do Atrio esquerdo**.
 O navegador procura o rótulo na primeira coluna, aceita acima ou abaixo e usa
@@ -72,3 +83,32 @@ As operações compartilhadas estão em `utils/mrdActions.ts`. A integração us
 Em `frontend/nuxt-app`, execute `node --experimental-strip-types --test tests/mrdActions.test.ts tests/mrdCodec.test.ts tests/mrdSources.test.mjs` e `npm run build`. O teste `node --experimental-strip-types tests/mrdEditor.browser.mjs` usa Chrome e Playwright. Para uma instalação externa, indique o módulo em `PLAYWRIGHT_MODULE`. Com `MRD_ECO_DIR` apontando para os JSONs do Eco V2, o teste verifica as cinco tabelas, o cabeçalho e o rodapé. Com `PAGFOTOS_ROOT` apontando para ClinicasWebMVC, o teste também carrega as rotinas reais de criação de página e o Quill em ambiente isolado.
 
 Para homologar, vincule cópias dos impressos aos modelos de teste nos dois sistemas. Use cadastro fictício, confira variáveis do paciente e do médico, acentos, unidades e medidas. Imprima um texto curto e um texto que ultrapasse a primeira folha. Confira continuidade, cabeçalho e rodapé, ausência de duplicação e destino por guia. Verifique os resultados em PDF antes de liberar o uso.
+
+### Consultar exemplos de comandos
+
+Abra **O que posso fazer?** junto ao título do assistente. Busque por comando,
+categoria, variável ou modo de execução. Selecione um texto ou uma célula
+para ver exemplos de edição daquele elemento. Quando a tabela e o catálogo
+permitem a inserção relativa, o guia usa a medida disponível e o rótulo da
+linha selecionada. Os exemplos de ditado acompanham a seleção.
+
+Clique num exemplo para preencher a instrução editável. Use **Gerar proposta**
+e confira o resultado antes de aplicar. **Local** indica execução no navegador.
+**IA com alternativa local** indica uma tentativa de IA seguida de recurso local
+em caso de falha. **IA** indica necessidade do serviço de propostas.
+
+### Excluir e mover medidas pelo nome
+
+Use **Exclua Átrio Esquerdo** para remover a linha do impresso. Use **Mova
+Átrio Esquerdo abaixo de Volume diastólico final do VE** para reposicionar
+a linha em relação a outra, inclusive em outra tabela. **Acima**, **antes**
+e **depois** também indicam a posição. O nome corresponde ao rótulo na
+primeira coluna ou ao código de variável presente na linha. Para rótulos
+repetidos, selecione a linha correspondente ou informe o código.
+
+Os comandos são locais e geram uma proposta única. A transferência mantém
+todas as células e adota a formatação da linha de referência no destino.
+As tabelas precisam ter o mesmo número de colunas. A última linha de uma
+tabela e a estrutura protegida de tabelas Flex importadas ficam preservadas.
+Em telas com os painéis lado a lado, arraste a divisória do Assistente ou
+use as setas com a divisória em foco para ajustar a largura.

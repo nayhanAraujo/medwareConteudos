@@ -47,3 +47,22 @@ test('DLL preserva TMODELO, detecta MAIN e destinos literais sem executar evento
   assert.ok(!JSON.stringify(source).includes('privado'))
   assert.deepEqual(bytes,original)
 })
+
+test('Associação independente inclui campos imprimíveis e preserva variáveis do sistema',async()=>{
+  const {printableCatalog}=await import('../utils/mrdRelative.ts')
+  const {standaloneMrdSource}=await import('../utils/mrdSources.ts')
+  const source=standaloneMrdSource('Impresso','ux',{pages:[{elements:[{text:'<<VR_C0>>'}]}]})
+  const camposScript=['textoCurto','textoLongo','texto','check','combo','data','radio','label','numero'].map((tipo,i)=>({
+    tipo,nome:'C'+i,etiquetaPai:'SEC',funcao:'script privado',valorPadrao:'valor privado'
+  }))
+  camposScript.push({tipo:'etiqueta',nome:'SEC',descricao:'Resultados'},{tipo:'numero',nome:'TITULO'},
+    {tipo:'botao',nome:'ACAO'},{tipo:'texto',nome:'OMITIR',imprimir:false})
+  const fields=await printableCatalog(new File([JSON.stringify({camposScript})],'modelo.json'),source)
+  const local=fields.filter(f=>!f.native)
+  assert.equal(local.length,9)
+  assert.equal(local.filter(f=>f.measure).length,1)
+  assert.ok(local.every(f=>f.group==='Resultados' && !f.unlinked))
+  assert.equal(fields.filter(f=>f.name==='VR_TITULO').length,1)
+  assert.ok(fields.find(f=>f.name==='VR_TITULO').native)
+  assert.doesNotMatch(JSON.stringify(fields),/privado|VR_OMITIR|VR_ACAO/)
+})
