@@ -15,6 +15,8 @@ const tools = computed(() => [
     description: 'Monte ou edite a estrutura de um laudo por voz ou texto.' },
   { to: '/studio/editor', title: 'Editor HTML', icon: 'bi-code-slash', allowed: canConvert.value,
     description: 'Revise e edite o HTML de modelos do LaudosUX.' },
+  { to: '/studio/mrd', title: 'Editor MRD', icon: 'bi-printer', allowed: canConvert.value,
+    description: 'Edite impressos do Laudos Flex e do LaudosUX diretamente pelo arquivo.' },
   { to: '/studio/laudos-flex', title: 'Laudos Flex', icon: 'bi-file-earmark-code', allowed: canConvert.value,
     description: 'Edite o formulário e as funções de um modelo VBScript local.' },
 ].filter(tool => tool.allowed))
@@ -61,8 +63,8 @@ const onFileSelect = (file: File) => {
             <i class="bi bi-arrow-right" aria-hidden="true" /> Ir para conversão
           </NuxtLink>
         </section>
-        <div v-if="tools.some(tool => ['/studio/voz', '/studio/laudos-flex'].includes(tool.to))" class="grid min-w-0 gap-4">
-        <section v-for="tool in tools.filter(item => ['/studio/voz', '/studio/laudos-flex'].includes(item.to))" :key="tool.to"
+        <div v-if="tools.some(tool => ['/studio/voz', '/studio/laudos-flex', '/studio/mrd'].includes(tool.to))" class="grid min-w-0 gap-4">
+        <section v-for="tool in tools.filter(item => ['/studio/voz', '/studio/laudos-flex', '/studio/mrd'].includes(item.to))" :key="tool.to"
           class="studio-surface studio-tool">
           <span class="studio-tool-icon" :class="tool.to.endsWith('/voz') ? 'voice-icon' : 'flex-icon'">
             <i :class="['bi', tool.icon]" aria-hidden="true" />

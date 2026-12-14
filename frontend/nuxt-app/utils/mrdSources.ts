@@ -1,4 +1,5 @@
-import type { MrdField, MrdSource } from './mrdTypes.ts'
+import { unknownMrd } from './mrdActions.ts'
+import type { MrdDocument, MrdField, MrdSource } from './mrdTypes.ts'
 import { uxPrintVariables } from './mrdUxVariables.ts'
 import { flexNativePrintVariables } from './laudosFlexNativeVariables.ts'
 import { flexConversionInventory } from './flexConversionInventory.ts'
@@ -34,6 +35,14 @@ function catalog(local: MrdField[], native: MrdField[], body: string) {
     if (!fields.has(field.name)) fields.set(field.name,{...field,native:true,inBody:used.has(field.name)})
   }
   return [...fields.values()]
+}
+
+export function standaloneMrdSource(name: string, target: MrdSource['target'], doc: MrdDocument): MrdSource {
+  const source: MrdSource = { name, target, fields: catalog([], target === 'ux' ? uxNative : flexNative, '') }
+  const custom = unknownMrd(doc, source)
+  for (const key of custom) source.fields.push({ name: key, label: key, group: 'Do impresso' })
+  if (custom.length) source.warnings = ['As variáveis próprias do impresso precisam ser conferidas no modelo de origem.']
+  return source
 }
 
 // Only template text is used. Never mount markup or forward field scripts.

@@ -52,6 +52,7 @@ export interface CampoScript {
   nome?: string
   medida?: string
   coluna?: number
+  linha?: number | string
   ordem?: number | string
   etiquetaPai?: string
   referenciaNormalidade?: Array<{

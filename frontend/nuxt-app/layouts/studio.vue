@@ -12,6 +12,7 @@ const links = computed(() => {
     { to: '/studio/modelos', label: 'Modelos', allowed: auth.can('studio', 'visualizar') },
     { to: '/studio/voz', label: 'Modo voz', allowed: auth.can('studio', 'voz') },
     { to: '/studio/editor', label: 'Editor HTML', allowed: converter },
+    { to: '/studio/mrd', label: 'Editor MRD', allowed: converter },
     { to: '/studio/laudos-flex', label: 'Laudos Flex', allowed: converter },
   ].filter(link => link.allowed)
 })

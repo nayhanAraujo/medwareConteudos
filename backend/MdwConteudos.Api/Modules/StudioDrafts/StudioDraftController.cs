@@ -93,7 +93,7 @@ public sealed class StudioDraftController(StudioDraftService drafts, IFormulasMo
     public async Task<IActionResult> CommandResult(Guid id, Guid commandId, CancellationToken ct)
     {
         var item = (await drafts.History(id.ToString(), Owner, ct)).FirstOrDefault(r => r.CommandId.Trim() == commandId.ToString());
-        return item is null ? NotFound(new { message = "Comando ainda não confirmado." }) : Ok(new { revision = item.Number, document = System.Text.Json.JsonSerializer.Deserialize<StudioDocument>(item.Document, StudioDocumentEditor.Json) });
+        return item is null ? NotFound(new { message = "Comando ainda não confirmado." }) : Ok(new { revision = item.Number, document = StudioJsonImport.ReadDocument(item.Document) });
     }
     [HttpGet("{id:guid}/historico")]
     public async Task<IActionResult> History(Guid id, CancellationToken ct) => Ok((await drafts.History(id.ToString(), Owner, ct, false)).Select(h => new { revision = h.Number, commandId = h.CommandId.Trim(), type = h.Type, source = h.Source, group = h.Group.Trim(), description = h.Description, createdAt = DateTime.SpecifyKind(h.CreatedAt, DateTimeKind.Utc) }));
@@ -101,7 +101,7 @@ public sealed class StudioDraftController(StudioDraftService drafts, IFormulasMo
     public async Task<IActionResult> Revision(Guid id, int revision, CancellationToken ct)
     {
         var h = await drafts.Revision(id.ToString(), Owner, revision, ct);
-        return Ok(new { revision = h.Number, document = System.Text.Json.JsonSerializer.Deserialize<StudioDocument>(h.Document, StudioDocumentEditor.Json) });
+        return Ok(new { revision = h.Number, document = StudioJsonImport.ReadDocument(h.Document) });
     }
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> Delete(Guid id, [FromQuery] long revision, [FromQuery] bool confirm, CancellationToken ct)

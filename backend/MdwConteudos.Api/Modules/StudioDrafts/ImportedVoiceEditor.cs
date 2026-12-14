@@ -7,7 +7,7 @@ namespace MdwConteudos.Api.Modules.StudioDrafts;
 
 public static class ImportedVoiceEditor
 {
-    public static StudioDocument Document(VoiceSession session) => JsonSerializer.Deserialize<StudioDocument>(session.ImportedDocumentJson!, StudioDocumentEditor.Json)!;
+    public static StudioDocument Document(VoiceSession session) => StudioJsonImport.ReadDocument(session.ImportedDocumentJson!);
     public static VoiceApplyResult Apply(VoiceSession session, VoiceStructurePlan plan, long revision, IReadOnlyList<VariavelOpcao> catalog)
     {
         lock (session.EditGate)
@@ -23,7 +23,7 @@ public static class ImportedVoiceEditor
                 var source = plan.Commands[0].Name == "desfazer_alteracao" ? undo : redo;
                 var target = plan.Commands[0].Name == "desfazer_alteracao" ? redo : undo;
                 if (source.Count == 0) throw new StudioException(409, "Não há alteração para desfazer/refazer nesta sessão.");
-                doc = JsonSerializer.Deserialize<StudioDocument>(source[^1], StudioDocumentEditor.Json)!;
+                doc = StudioJsonImport.ReadDocument(source[^1]);
                 source.RemoveAt(source.Count - 1); target.Add(original);
                 StudioDependencyGuard.Ensure(Document(session), doc, catalog, "restore");
                 StudioJsonImport.EnsureSafeChange(Document(session), doc);

@@ -4,6 +4,7 @@ import {stripTypeScriptTypes} from 'node:module'
 import test from 'node:test'
 import {ref,computed} from 'vue'
 import {canMoveMeasureGroup} from '../utils/studioGesture.ts'
+import {compareImportedRows} from '../utils/studioImportedLayout.ts'
 const source=await readFile(new URL('../components/studio/TemporaryVoice.vue',import.meta.url),'utf8')
 const code=stripTypeScriptTypes(source.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)[1].replace(/^import .*$/gm,''))
 function fixture(){
@@ -19,6 +20,7 @@ function fixture(){
   const api={async post(path,payload){calls.push({path,payload:JSON.parse(JSON.stringify(payload))});if(failure)throw new Error('Rede indisponível');store.revision=4;return {revision:4}},async get(){return {data:[]}}}
   const deps={ref,computed,canMoveMeasureGroup,useVoiceFeedback:()=>({highlighted:ref([]),message:ref(''),clear(){},show(){}}),watch:()=>{},defineProps:()=>({realtimeAvailable:true,busy:false}),defineEmits:()=>(...event)=>events.push(event),useVoiceSessionStore:()=>store,useApi:()=>api,useVoiceApi:()=>({async getSession(){return {revision:store.revision,documentHash:'hash',dependencies:[{sourceId:'2',itemId:'uuid-peso'},{sourceId:'3',itemId:'uuid-altura'}]}}}),onMounted(){},defineExpose(){}}
   deps.useStudioSwal = () => ({ toast() {} })
+  deps.compareImportedRows = compareImportedRows
   const component=new Function(...Object.keys(deps),`${code};return {receiveChoice,includeChoice,cancelChoice,choice,choiceSection,choiceRequest,choiceStale,choiceError,pane,moveMeasure,manual,pendingManual}`)(...Object.values(deps))
   const prompt={sessionId:'work',token:'signed-question',revision:3,candidates:[{codVariavel:1,nome:'Peso'}],sections:[{id:'section',nome:'Paciente'}]}
   return {...component,calls,events,store,prompt,fail(){failure=true},recover(){failure=false}}

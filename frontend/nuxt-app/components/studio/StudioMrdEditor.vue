@@ -10,14 +10,15 @@ import type { MrdSource, MrdElement, MrdDocument } from '../../utils/mrdTypes'
 import { createMrd, readMrd, writeMrd, checkMrd } from '../../utils/mrdCodec'
 import { paginatePreview, repeatedDoctor, printBounds, placeElement, layoutIssues, cloneMrd, downloadName, fitTable, fold, marker, measureProposal, pageLabel, sampleText, suggestMeasures, tableElement, textElement, unknownMrd } from '../../utils/mrdActions'
 
-const props = defineProps<{source:MrdSource}>()
-const emit = defineEmits<{ close:[] }>()
+import { openStandaloneMrd } from '../../utils/openStandaloneMrd'
+const props = defineProps<{source:MrdSource; initialDocument?:MrdDocument}>()
+const emit = defineEmits<{ close:[]; replace:[value:Awaited<ReturnType<typeof openStandaloneMrd>>] }>()
 const { confirm, toast } = useStudioSwal()
 const source = cloneMrd(props.source)
 const destination=ref(source.destinations?.length===1 ? source.destinations[0] : '')
 const needsDestination=computed(()=>!!source.destinations?.length && !destination.value)
 const stale = computed(() => JSON.stringify(props.source) !== JSON.stringify(source))
-const doc = ref<MrdDocument>(createMrd(source))
+const doc = ref<MrdDocument>(props.initialDocument ?? createMrd(source))
 const pageIndex = ref(0)
 function firstPage() {
   const pages = doc.value.pages
@@ -36,9 +37,16 @@ const editable = computed(() => item.value && item.value.kind !== 'other')
 const row = ref(0), col = ref(0)
 const preview = ref(false), panel = ref(''), query = ref('')
 const zoom = ref(0), available = ref(750)
-const scale = computed(() => zoom.value || Math.max(.15,Math.min(1,(available.value-36)/doc.value.width)))
+const availableHeight = ref(800)
+const tab = ref<'assistant'|'properties'>('assistant')
+const scale = computed(() => {
+  if (zoom.value > 0) return zoom.value
+  const fitWidth = (available.value - 36) / doc.value.width
+  const fitHeight = (availableHeight.value - 60) / doc.value.height
+  return Math.max(.1, Math.min(1, fitWidth, zoom.value === -1 ? fitHeight : Infinity))
+})
 const root = ref<HTMLElement>(), stage = ref<HTMLElement>(), file = ref<HTMLInputElement>(), input = ref<HTMLTextAreaElement>()
-const baseName = ref('Padrão do Studio')
+const baseName = ref(props.initialDocument ? source.name : 'Padrão do Studio')
 const saved = shallowRef(JSON.stringify(doc.value))
 const dirty = computed(() => dragging.value || saved.value !== JSON.stringify(doc.value))
 const unknown = computed(() => unknownMrd(doc.value,source))
@@ -181,6 +189,7 @@ function insertVariable(name:string) {
   } else insert('text',marker(name))
 }
 function focusText(pos?:number) {
+  tab.value='properties'
   panel.value='properties'
   nextTick(()=>{
     input.value?.focus()
@@ -319,6 +328,11 @@ async function openFile() {
   if(!f) return
   file.value!.value=''
   try {
+    if (props.initialDocument) {
+      const next = await openStandaloneMrd(f)
+      if (await discard()) emit('replace', next)
+      return
+    }
     if (f.size>20*1024*1024) throw Error('Escolha um arquivo de até 20 MB.')
     const parsed=readMrd(new Uint8Array(await f.arrayBuffer()),source.target)
     if(!parsed.pages.length) throw Error('O impresso não contém páginas.')
@@ -353,7 +367,11 @@ onMounted(()=>{
   previous=document.activeElement as HTMLElement
   overflow=document.body.style.overflow; document.body.style.overflow='hidden'
   root.value?.focus()
-  observer=new ResizeObserver(entries=>{available.value=entries[0]!.contentRect.width})
+  observer=new ResizeObserver(([entry])=>{
+    if (!entry) return
+    available.value=entry.contentRect.width
+    availableHeight.value=entry.contentRect.height
+  })
   observer.observe(stage.value!)
   window.addEventListener('beforeunload',beforeUnload)
 })
@@ -370,6 +388,26 @@ watch(pageIndex,(next)=>{
     stage.value?.scrollTo(0,0)
   }
 },{flush:'sync'})
+const pages = computed(() => doc.value.pages.flatMap((p,i)=>p.number>0 ? [i] : []))
+const previewPage = ref(0)
+const pageCount = computed(() => preview.value ? demoParts.value.length : Math.max(1,pages.value.length))
+const current = computed(() => preview.value ? previewPage.value : Math.max(0,pages.value.indexOf(sheetIndex.value)))
+function updatePreviewPage() {
+  if (!preview.value || !stage.value) return
+  const stride = doc.value.height * scale.value + 18
+  previewPage.value = Math.min(pageCount.value-1,Math.round(stage.value.scrollTop / stride))
+}
+function turnPage(delta:number) {
+  const next = current.value + delta
+  if (next < 0 || next >= pageCount.value) return
+  if (preview.value) {
+    stage.value?.scrollTo(0,next*(doc.value.height*scale.value+18))
+  } else pageIndex.value = pages.value[next]!
+}
+watch([preview, sheetIndex, pageCount], () => {
+  previewPage.value=0
+  stage.value?.scrollTo(0,0)
+}, {flush:'post'})
 </script>
 
 <template>
@@ -382,13 +420,13 @@ watch(pageIndex,(next)=>{
           <div :title="source.name">{{ dirty?'● ':'' }}{{ source.name }}</div>
         </div>
         <Btn variant="secondary" icon="bi-folder2-open" @click="file?.click()">Abrir MRD</Btn>
-        <input ref="file" type="file" hidden :accept="source.target==='ux'?'.json':'.mrd'" @change="openFile">
+        <input ref="file" type="file" hidden :accept="initialDocument ? '.mrd,.json' : source.target==='ux'?'.json':'.mrd'" @change="openFile">
         <Btn variant="secondary" :icon="preview?'bi-pencil':'bi-eye'" @click="preview=!preview;panel=''">{{ preview?'Editar':'Prévia' }}</Btn>
         <Btn icon="bi-download" :disabled="needsDestination || stale || !!problems.length" @click="download">Baixar impresso</Btn>
         <Btn variant="ghost" icon="bi-x-lg" aria-label="Fechar editor" @click="close"/>
       </header>
       <nav aria-label="Ferramentas de impressão">
-        <Btn v-if="!preview" class="mobile" variant="secondary" icon="bi-stars" @click="panel=panel==='elements'?'':'elements'">Assistente</Btn>
+        <Btn v-if="!preview" class="mobile" variant="secondary" icon="bi-plus-lg" @click="panel=panel==='elements'?'':'elements'">Inserir</Btn>
         <Btn v-if="!preview" variant="ghost" icon="bi-arrow-counterclockwise" title="Desfazer (Ctrl+Z)" aria-label="Desfazer" :disabled="!past.length" @click="history()"/>
         <Btn v-if="!preview" variant="ghost" icon="bi-arrow-clockwise" title="Refazer (Ctrl+Y)" aria-label="Refazer" :disabled="!future.length" @click="history(true)"/>
         <select v-model="pageIndex" aria-label="Página">
@@ -396,17 +434,19 @@ watch(pageIndex,(next)=>{
         </select>
         <select v-model="zoom" aria-label="Zoom">
           <option :value="0">Ajustar largura</option>
+          <option :value="-1">Página inteira</option>
           <option v-for="z in [.5,.75,1,1.25,1.5,2]" :key="z" :value="z">{{ z*100 }}%</option>
         </select>
-        <Btn class="mobile" variant="secondary" icon="bi-sliders" @click="panel=panel==='properties'?'':'properties'">Propriedades</Btn>
+        <Btn class="mobile" variant="secondary" icon="bi-sliders" @click="panel=panel==='properties'?'':'properties'">{{ preview ? 'Prévia' : 'Assistente e propriedades' }}</Btn>
         <select v-if="source.destinations?.length" v-model="destination" aria-label="Destino MRD">
           <option disabled value="">Escolha o destino MRD</option>
           <option v-for="d in source.destinations" :key="d" :value="d">{{ d }}</option>
         </select>
-        <span class="hint">{{ preview?'Simulação · Até 50 páginas com dados fictícios':baseName }}</span>
+        <span class="hint">{{ preview?'Simulação · Até 50 páginas com dados fictícios':'Modelo: '+baseName }}</span>
       </nav>
-      <details v-if="stale || problems.length || unknown.length || source.warnings?.length" class="notice" :open="stale || !!problems.length">
-        <summary>{{ stale || problems.length ? 'Revise o impresso antes de baixar' : 'Revisão do impresso' }} · {{ unknown.length }} vínculo(s) a conferir</summary>
+      <details v-if="!preview || stale || problems.length" class="notice" :open="stale || !!problems.length">
+        <summary>{{ stale || problems.length ? 'Revise o impresso antes de baixar' : 'Revisão da impressão › Vinculação e conferência' }}{{ unknown.length ? ' ('+unknown.length+')' : '' }}</summary>
+        <p v-if="!stale && !problems.length && !unknown.length && !source.warnings?.length">Nenhuma pendência identificada.</p>
         <strong v-if="stale">O modelo mudou. Reabra a impressão antes de baixar.</strong>
         <div v-for="msg in problems" :key="msg">{{ msg }}</div>
         <div v-if="unknown.length">Origem a confirmar — {{ unknown.join(', ') }}</div>
@@ -414,7 +454,6 @@ watch(pageIndex,(next)=>{
       </details>
       <div class="workspace" :class="{preview}">
         <aside v-if="!preview" class="library" :class="{shown:panel==='elements'}">
-          <MrdAssistant :source="source" :doc="doc" :page-index="pageIndex" :index="index" :row="row" :col="col" @apply="applyProposal" @measures="propose"/>
           <div class="catalog">
           <h2>Inserir</h2>
           <div class="pair">
@@ -443,7 +482,7 @@ watch(pageIndex,(next)=>{
           </template>
           </div>
         </aside>
-        <main ref="stage" @pointerdown.self="select()">
+        <main ref="stage" @scroll.passive="updatePreviewPage" @pointerdown.self="select()">
           <div v-for="(chunk,k) in demoParts" :key="k" class="sheet" :style="{width:doc.width*scale+'px',height:doc.height*scale+'px'}">
             <div class="paper" :style="{width:doc.width+'px',height:doc.height+'px',transform:'scale('+scale+')'}" @pointerdown.self="select()">
               <div v-if="!preview" class="guide" :style="guide"/>
@@ -467,7 +506,12 @@ watch(pageIndex,(next)=>{
           </div>
         </main>
 
-        <aside :class="{shown:panel==='properties'}">
+        <div class="pager" aria-label="Navegação entre páginas">
+          <button type="button" aria-label="Página anterior" :disabled="current===0" @click="turnPage(-1)"><i class="bi bi-chevron-left" aria-hidden="true"/></button>
+          <span aria-live="polite">{{ current+1 }} / {{ pageCount }}</span>
+          <button type="button" aria-label="Próxima página" :disabled="current+1>=pageCount" @click="turnPage(1)"><i class="bi bi-chevron-right" aria-hidden="true"/></button>
+        </div>
+        <aside class="inspector" :class="{shown:panel==='properties'}">
           <template v-if="preview">
             <h2>Prévia de impressão</h2>
             <p>Dados fictícios. A paginação é aproximada. Objetos especiais aparecem como marcadores. Scripts e fórmulas não são executados.</p>
@@ -475,7 +519,14 @@ watch(pageIndex,(next)=>{
             <p>O texto de exemplo não será exportado. Confira a impressão no sistema de destino.</p>
           </template>
           <template v-else>
-            <h2>Propriedades</h2>
+            <div class="pair tabs" role="group" aria-label="Painel de edição">
+              <Btn variant="secondary" icon="bi-stars" :aria-pressed="tab==='assistant'" @click="tab='assistant'">Assistente de IA</Btn>
+              <Btn variant="secondary" icon="bi-sliders" :aria-pressed="tab==='properties'" @click="tab='properties'">Propriedades</Btn>
+            </div>
+          <MrdAssistant v-show="tab==='assistant'" :visible="tab==='assistant' && panel!=='elements'"  class="print-assistant" :source="source" :doc="doc"
+            :page-index="pageIndex" :index="index" :row="row" :col="col"
+            @apply="applyProposal" @measures="propose"/>
+            <div v-show="tab==='properties'" class="properties">
             <template v-if="item && editable">
               <label v-if="item.kind==='text'||item.cells">
                 {{ item.cells ? 'Linha '+(row+1)+' · Coluna '+(col+1) : 'Texto' }}
@@ -521,6 +572,7 @@ watch(pageIndex,(next)=>{
               {{ ({memo:'Corpo do laudo',text:'Texto',table:'Tabela',other:'Objeto preservado'})[e.kind] }}
               <small>{{ e.variable || e.text || e.cells?.[0]?.join(' · ') }}</small>
             </button>
+            </div>
           </template>
         </aside>
       </div>
@@ -543,13 +595,30 @@ h2{font-size:16px;margin:6px 0}
 .heading{font-size:26px;color:var(--color-ds-primary-accent)}
 small{font:12px/1.45 Inter,sans-serif;color:var(--color-ds-muted)}
 h1 small{border-radius:5px;padding:4px 7px;background:var(--color-ds-primary-light);color:var(--color-ds-primary-accent)}
-.workspace{flex:1;min-height:0;display:grid;grid-template-columns:310px minmax(0,1fr) 280px;position:relative}
-.workspace.preview{grid-template-columns:minmax(0,1fr) 280px}
+.workspace{flex:1;min-height:0;display:grid;--left:clamp(240px,16.3vw,280px);--right:clamp(360px,28vw,480px);grid-template-columns:var(--left) minmax(0,1fr) var(--right);grid-template-rows:minmax(0,1fr);position:relative}
+.workspace.preview{--left:0px;grid-template-columns:minmax(0,1fr) var(--right)}
 aside{display:flex;flex-direction:column;gap:10px;overflow:auto;overscroll-behavior:contain;background:var(--color-ds-surface-elevated);padding:14px;border-inline:1px solid var(--color-ds-border)}
 aside>*{flex:none}
 .library{padding:0;overflow:hidden;gap:0}
 .catalog{display:flex;flex-direction:column;gap:9px;padding:12px 14px;overflow:auto;flex:1;min-height:0}
 .catalog>*{flex-shrink:0}
+.inspector,.library,.catalog,.pager{box-sizing:border-box}
+.inspector{padding:10px;gap:12px;border-radius:14px 0 0 14px}
+.properties{display:flex;flex-direction:column;gap:10px;padding:4px}
+.tabs{position:sticky;top:-10px;z-index:2;background:var(--color-ds-surface-elevated);padding-block:6px}
+.tabs :deep(button){min-height:44px;font-weight:650}
+.tabs :deep([aria-pressed=true]){border-color:var(--color-ds-primary);color:var(--color-ds-primary-accent);background:var(--color-ds-surface-elevated)}
+.pager{position:absolute;bottom:14px;left:calc((100% + var(--left) - var(--right)) / 2);transform:translateX(-50%);display:flex;align-items:center;gap:8px;border:1px solid var(--color-ds-border);background:var(--color-ds-surface-elevated);box-shadow:0 3px 12px #071c3914;border-radius:30px;font-weight:600;z-index:2}
+.pager button{width:44px;height:44px;border:0;background:transparent;color:inherit;cursor:pointer}
+.pager button:disabled{opacity:.4;cursor:default}
+.catalog .field{font-weight:600;line-height:1.3}
+.catalog small{font-size:11.5px}
+.catalog :deep(button){min-height:38px}
+.sheet:last-child{margin-bottom:64px}
+.mrd .notice{padding:0 14px;border-left:0;flex:none}
+.notice summary{padding:9px 0}
+main{background:color-mix(in srgb,var(--color-ds-page),var(--color-ds-primary) 5%)!important}
+@media(min-width:1440px){.workspace{--right:clamp(420px,28vw,480px)}}
 .mrd .field{border:1px solid transparent;background:transparent;color:inherit;font:inherit;width:100%}
 .mrd .field:hover,.mrd .field[aria-pressed=true]{background:var(--color-ds-primary-light);border-color:var(--color-ds-border)}
 .mrd :deep(button){padding-inline:10px}
@@ -586,7 +655,10 @@ main{overflow:auto;overscroll-behavior:contain;padding-block:18px;background:var
 summary{cursor:pointer;font-weight:600;color:var(--color-ds-primary-accent);padding:8px 0}
 details[open]>*{margin-bottom:8px}
 .mobile{display:none}
-@media(max-width:1000px){
+@media(max-width:1199px){
+ .pager{left:50%}
+ .inspector{width:min(430px,100%)}
+ .tabs :deep(button){font-size:12px;padding:4px}
  .workspace,.workspace.preview{grid-template-columns:minmax(0,1fr)}
  aside{display:none;position:absolute;inset:0 auto 0 0;width:min(300px,88%);z-index:3;box-shadow:var(--shadow-ds)}
  aside:last-child{inset:0 0 0 auto}

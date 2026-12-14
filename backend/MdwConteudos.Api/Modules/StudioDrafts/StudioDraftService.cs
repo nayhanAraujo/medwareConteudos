@@ -27,7 +27,7 @@ public sealed class StudioDraftService(IFirebirdConnectionFactory db, FormulasMo
     {
         public string Id { get; set; } = ""; public int Owner { get; set; } public long Revision { get; set; }
         public int Archived { get; set; } public string Document { get; set; } = ""; public DateTime UpdatedAt { get; set; }
-        public DraftView View() => new(Id.Trim(), Revision, Archived == 1, JsonSerializer.Deserialize<StudioDocument>(Document, Json)!, DateTime.SpecifyKind(UpdatedAt, DateTimeKind.Utc));
+        public DraftView View() => new(Id.Trim(), Revision, Archived == 1, StudioJsonImport.ReadDocument(Document), DateTime.SpecifyKind(UpdatedAt, DateTimeKind.Utc));
     }
     public sealed class RevisionRow
     {
@@ -52,7 +52,7 @@ public sealed class StudioDraftService(IFirebirdConnectionFactory db, FormulasMo
         if (request.PublicacaoId is { } published)
         {
             var snapshotJson = await c.ExecuteScalarAsync<string?>(Q("SELECT DOCUMENTO FROM STUDIOPUBLICACAO WHERE CODPUBLICACAO=@published AND CODUSUARIO=@owner AND ESTADO='publicada'", new { published = published.ToString(), owner }, null, ct)) ?? throw new StudioException(404, "Publicação não encontrada.");
-            var snapshot = JsonSerializer.Deserialize<StudioDocument>(snapshotJson, Json)!;
+            var snapshot = StudioJsonImport.ReadDocument(snapshotJson);
             doc = snapshot with { Nome = doc.Nome, ModeloOrigem = null, VersaoOrigem = null, Secoes = snapshot.Secoes.Select(s => s with { CodSecao = null }).ToList() };
         }
         if (request.ModeloId is { } modelId)
@@ -69,7 +69,7 @@ public sealed class StudioDraftService(IFirebirdConnectionFactory db, FormulasMo
         {
             var session = voice.Get(sessionId);
             if (session is null || session.OwnerUserId != owner.ToString()) throw new StudioException(404, "Sessão de voz não encontrada.");
-            doc = session.ImportedDocumentJson is { } imported ? JsonSerializer.Deserialize<StudioDocument>(imported, Json)!
+            doc = session.ImportedDocumentJson is { } imported ? StudioJsonImport.ReadDocument(imported)
                 : FromCampos(session.CamposScriptJson, doc.Nome, await models.ListVariaveisAsync(ct));
         }
         StudioDocumentEditor.Shape(doc);
@@ -122,7 +122,7 @@ public sealed class StudioDraftService(IFirebirdConnectionFactory db, FormulasMo
         if (previous is not null)
         {
             if (previous.Sha.Trim() != sha) throw new StudioException(409, "Identificador já utilizado para outro comando.");
-            tx.Commit(); return row.View() with { Revision = previous.Number, Document = JsonSerializer.Deserialize<StudioDocument>(previous.Document, Json)! };
+            tx.Commit(); return row.View() with { Revision = previous.Number, Document = StudioJsonImport.ReadDocument(previous.Document) };
         }
         if (command.Type == "setNormality" && !options.Value.NormalitiesEnabled) throw new StudioException(403,"Edição de normalidades desabilitada.");
         if (row.Revision != command.ExpectedRevision) throw new StudioException(409, "Rascunho alterado em outra sessão. Recarregue antes de editar.");
@@ -135,7 +135,7 @@ public sealed class StudioDraftService(IFirebirdConnectionFactory db, FormulasMo
             if (command.Type == "restore")
             {
                 var number = command.Payload.GetProperty("revision").GetInt32();
-                doc = JsonSerializer.Deserialize<StudioDocument>(history.FirstOrDefault(h => h.Number == number)?.Document ?? throw new StudioException(404, "Versão não encontrada."), Json)!;
+                doc = StudioJsonImport.ReadDocument(history.FirstOrDefault(h => h.Number == number)?.Document ?? throw new StudioException(404, "Versão não encontrada."));
             }
             else
             {
@@ -153,8 +153,8 @@ public sealed class StudioDraftService(IFirebirdConnectionFactory db, FormulasMo
                 if (targets.Length == 0) throw new StudioException(409, "Não há operação compatível para desfazer/refazer.");
                 foreach (var target in targets)
                 {
-                    var before = JsonSerializer.Deserialize<StudioDocument>(history.Single(h => h.Number == target.Number - 1).Document, Json)!;
-                    var after = JsonSerializer.Deserialize<StudioDocument>(target.Document, Json)!;
+                    var before = StudioJsonImport.ReadDocument(history.Single(h => h.Number == target.Number - 1).Document);
+                    var after = StudioJsonImport.ReadDocument(target.Document);
                     doc = command.Type == "undo" ? StudioDocumentEditor.Reverse(doc, before, after) : StudioDocumentEditor.Reverse(doc, after, before);
                 }
                 details = targets.Select(t => t.Number).ToArray();
@@ -249,7 +249,7 @@ public sealed class StudioDraftService(IFirebirdConnectionFactory db, FormulasMo
         var p = await c.QuerySingleOrDefaultAsync<Publication>(Q("SELECT CODPUBLICACAO AS Id,CODRASCUNHO AS DraftId,REVISAO AS Revision,CODMODELO AS ModelId,VERSAOMODELO AS Version,ESTADO AS State,DOCUMENTO AS Document,HASHCATALOGO AS Metadata FROM STUDIOPUBLICACAO WHERE CODPUBLICACAO=@proposalId AND CODUSUARIO=@owner AND CODRASCUNHO=@id WITH LOCK", new { proposalId, owner, id }, tx, ct)) ?? throw new StudioException(404, "Proposta não encontrada.");
         if (p.State == "publicada") { tx.Commit(); return new { modeloId = p.ModelId, published = true }; }
         if (row.Revision != p.Revision || row.Archived == 1 || Hash(catalog) != p.Metadata.Trim()) throw new StudioException(409, "Rascunho ou catálogo mudou. Prepare uma nova publicação.");
-        var doc = JsonSerializer.Deserialize<StudioDocument>(p.Document, Json)!;
+        var doc = StudioJsonImport.ReadDocument(p.Document);
         var modelId = p.ModelId;
         if (modelId.HasValue)
         {

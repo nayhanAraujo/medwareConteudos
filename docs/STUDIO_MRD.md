@@ -1,5 +1,17 @@
 # Impressos de modo texto no Studio
 
+## Abrir um impresso diretamente
+
+No Studio, escolha **Editor MRD** (`/studio/mrd`) e **Abrir MRD ou JSON**.
+O acesso usa as permissões de visualização e conversão do Studio. Escolha um
+arquivo Designer Report 1.0 (.mrd) ou MDocumento do LaudosUX (.json) de até
+20 MB. O editor usa as variáveis nativas e os vínculos encontrados no arquivo.
+Confira os vínculos próprios no modelo de origem. Para sugerir medidas ausentes
+com o catálogo completo, abra a impressão pelo modelo conforme descrito abaixo.
+
+Use **Baixar impresso** para obter o arquivo editado no formato original.
+**Abrir MRD** também permite trocar de formato no editor independente.
+
 ## Como usar
 
 1. Em **Modo voz**, confirme a revisão do modelo e clique em **Gerar impressão (MRD)**. O destino é o LaudosUX. No editor Flex, use a ação da barra do modelo para a DLL original ou a ação da conversão revisada para modo texto.
@@ -13,7 +25,11 @@ Use Ctrl+C e Ctrl+V para copiar e colar textos e tabelas, Ctrl+Z e Ctrl+Y para d
 
 ## Assistente e regras de impressão
 
-O **Assistente de impressão** fica no topo da lateral esquerda. Digite ou clique no microfone, fale e pare o ditado. Revise a transcrição em português antes de escolher **Gerar proposta**. O navegador precisa oferecer reconhecimento de fala e acesso ao microfone. O botão **Revisar vínculos** solicita uma análise das variáveis do documento.
+O painel à direita abre na aba **Assistente de IA**. Selecione um elemento na folha para contextualizar o pedido. **Inserir variável**, **Ajustar texto** e **Gerar seção** preenchem uma instrução editável. Complete o trecho entre colchetes. **Analisar modelo** inicia a revisão de vínculos. Use **Propriedades** para editar o elemento diretamente. Alternar entre as abas preserva a instrução e a proposta válida.
+
+Em telas com menos de 1200 px, use **Inserir** ou **Assistente e propriedades** para abrir o painel desejado e Esc para recolhê-lo. O zoom **Página inteira** ajusta a folha à área disponível. As setas inferiores percorrem as páginas do impresso ou as folhas simuladas na prévia.
+
+Digite ou clique no microfone, fale e pare o ditado. Revise a transcrição em português antes de escolher **Gerar proposta**. O navegador precisa oferecer reconhecimento de fala e acesso ao microfone. O botão **Revisar vínculos** solicita uma análise das variáveis do documento.
 
 O Studio envia a instrução e a estrutura do impresso à rota `POST /api/studio/mrd/proposal`. A API usa o provedor Cursor do Modo Voz. Textos fixos fora do catálogo são ocultados e o contexto omite o corpo do laudo e o arquivo bruto. A proposta exibe as operações antes da confirmação. Se houver alternativas, escolha uma e gere a proposta novamente. **Aplicar alteração** registra o conjunto em um único passo de desfazer. Editar o documento ou mudar a seleção invalida propostas pendentes. Se o serviço estiver indisponível, comandos simples de inserção, conferência e seleção de medidas podem ser atendidos localmente.
 
@@ -23,6 +39,8 @@ O LaudosUX resolve título, subtítulo e paginação durante a impressão. Os v�
 As operações compartilhadas estão em `utils/mrdActions.ts`. A integração usa `mrdSources.ts` para criar um catálogo por revisão e `mrdCodec.ts` para ler, validar e gravar. O corpo do Laudo 1 é dinâmico. O memo da primeira folha e o da continuação compartilham o vínculo. O conteúdo do TMODELO permanece na DLL. O texto descritivo do modo texto é resolvido no destino. Dados fictícios da prévia não entram no arquivo.
 
 ## Compatibilidade e assinatura
+
+- No JSON de impressão do **LaudosUX**, o campo `variavel` das células de medidas próprias do modelo em modo texto usa o nome sem `VR_`, como `AO_SEIOS`, `AE` ou `MVE_INDEX`. Confira o JSON baixado. Se a versão do Studio exportar essas medidas com prefixo, ajuste apenas os respectivos vínculos `variavel` e confira os valores no PDF do UX. Preserve as variáveis nativas e o vínculo `VR_TEXTOLAUDO`. Para o Flex, mantenha as chaves efetivamente fornecidas pelo script.
 
 - Cabeçalho, corpo e rodapé aparecem na mesma folha. Clique no elemento para editar sua região. Para inserir um elemento novo, escolha a região no seletor **Página** antes de inserir.
 - Nas tabelas UX, os menus **Editar linha** e **Editar coluna** permitem inserir, duplicar, mover e remover. O conteúdo e a formatação acompanham cada célula. A estrutura de tabelas Flex importadas continua protegida.

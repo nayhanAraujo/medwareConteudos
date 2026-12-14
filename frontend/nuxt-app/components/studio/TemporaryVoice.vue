@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { compareImportedRows } from '~/utils/studioImportedLayout'
 import StudioMrdEntry from './MrdEntry.vue'
 import { uxMrdSource } from '~/utils/mrdSources'
 import { describeVoiceChange, type VoiceChangeSection } from '~/utils/voiceChange'
@@ -76,10 +77,11 @@ function notifyVoiceChange(before: typeof store.camposScript.camposScript) {
 const highlights = feedback.highlighted
 const lastChange = feedback.message
 function snapshot(fields: typeof store.camposScript.camposScript): VoiceChangeSection[] {
-  return fields.filter(field => field.tipo === 'etiqueta').sort((a, b) => Number(a.ordem ?? 0) - Number(b.ordem ?? 0)).map(section => ({
+  const compare = store.isImported ? compareImportedRows : (a: typeof fields[number], b: typeof fields[number]) => Number(a.ordem ?? 0) - Number(b.ordem ?? 0)
+  return fields.filter(field => field.tipo === 'etiqueta').sort(compare).map(section => ({
     id: String(section.id), name: section.descricao || section.nome || 'Seção', column: Number(section.coluna ?? 1),
-    items: fields.filter(field => field.tipo === 'numero' && field.etiquetaPai === section.nome)
-      .sort((a, b) => Number(a.ordem ?? 0) - Number(b.ordem ?? 0))
+    items: fields.filter(field => field.tipo === 'numero' && field.etiquetaPai === section.nome && (!store.isImported || Number(field.coluna ?? 1) === Number(section.coluna ?? 1)))
+      .sort(compare)
       .map(field => ({ id: String(field.id), name: field.descricao || field.nome || 'Medida' }))
   }))
 }
@@ -254,7 +256,7 @@ defineExpose({locate, receiveChoice})
           <StudioVoiceModelPreview v-for="col in [1,2]" :key="col" friendly removable :normalities="normalities" @normality="openNormality" :title="col === 1 ? 'Coluna esquerda' : 'Coluna direita'"
             v-model:marked="markedMeasures" :group-move-active="groupMoveActive" :move-disabled="moveDisabled" :drag-revision="store.revision"
             :class="{ 'voice-hidden-column': column !== col }" :highlighted="highlights" :selection="gestureSelection" movable :drag-context="store.sessionId" :destinations="destinations"
-            :campos="store.camposScript.camposScript.filter(f => Number(f.coluna ?? 1) === col)"
+            :campos="store.camposScript.camposScript.filter(f => Number(f.coluna ?? 1) === col)" :imported="store.isImported"
             :disabled="cannotLeave" @remove="remove" @move="moveMeasure" @move-group="moveMeasure" />
         </div>
       </section>

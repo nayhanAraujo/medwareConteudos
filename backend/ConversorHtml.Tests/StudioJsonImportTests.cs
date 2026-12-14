@@ -66,6 +66,60 @@ public class StudioJsonImportTests
         Assert.True(Equivalent(Minimal, StudioJsonImport.Export(StudioJsonImport.Parse(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(Minimal)).ToArray(), "Bom.JSON", Catalog))));
     }
 
+    [Fact]
+    public void VisualRowsSurviveSectionAndMeasureMovesAndJsonRoundTrip()
+    {
+        const string sample = """
+            {"camposScript":[
+              {"id":1,"tipo":"etiqueta","nome":"DADOS_DO_PACIENTE","coluna":1,"linha":0,"ordem":200},
+              {"id":2,"tipo":"etiqueta","nome":"OUTRA_COLUNA","coluna":2,"linha":0,"ordem":2},
+              {"id":3,"tipo":"numero","nome":"ALTURA","etiquetaPai":"DADOS_DO_PACIENTE","coluna":1,"linha":"1","ordem":202},
+              {"id":4,"tipo":"texto","nome":"AJUDA","etiquetaPai":"DADOS_DO_PACIENTE","coluna":1,"linha":2,"ordem":205},
+              {"id":5,"tipo":"numero","nome":"PESO","etiquetaPai":"DADOS_DO_PACIENTE","coluna":1,"linha":3,"ordem":1},
+              {"id":6,"tipo":"etiqueta","nome":"CAMARAS_ESQUERDAS","coluna":1,"linha":4,"ordem":3},
+              {"id":7,"tipo":"etiqueta","nome":"CAMARAS_DIREITAS","coluna":1,"linha":22,"ordem":16}
+            ]}
+            """;
+        var realPath = Environment.GetEnvironmentVariable("MDW_STUDIO_LAYOUT_TEST_JSON");
+        var source = realPath is null ? sample : File.ReadAllText(realPath);
+        var before = Read(source);
+        Assert.True(Equivalent(source, StudioJsonImport.Export(before)));
+
+        static string Token(StudioImportedElement element) => StudioJsonImport.Text(element.Properties, "nome");
+        static string[] Column(StudioDocument doc, int column) => doc.Secoes.Where(s => s.Coluna == column).Select(s => Token(s.Imported!)).ToArray();
+        var left = Column(before, 1);
+        Assert.Equal(new[] { "DADOS_DO_PACIENTE", "CAMARAS_ESQUERDAS", "CAMARAS_DIREITAS" }, left.Take(3));
+        var patient = before.Secoes.First(s => Token(s.Imported!) == "DADOS_DO_PACIENTE");
+        Assert.Equal(new[] { "ALTURA", "PESO" }, patient.Itens.Take(2).Select(i => Token(i.Imported!)));
+        var reordered = StudioDocumentEditor.Apply(before, Command("editSection", new
+        {
+            sectionId = patient.Id, name = patient.Nome, column = 1, position = before.Secoes.Count
+        }), Catalog);
+        var moved = StudioDocumentEditor.Apply(reordered, Command("moveItem", new
+        {
+            itemId = patient.Itens[1].Id, sectionId = patient.Id, position = 0
+        }), Catalog);
+        var recovered = StudioJsonImport.ReadDocument(JsonSerializer.Serialize(moved, StudioDocumentEditor.Json));
+        var output = StudioJsonImport.Export(recovered);
+        var uxColumn = ((JsonArray)JsonNode.Parse(output)!["camposScript"]!).OfType<JsonObject>()
+            .Where(field => StudioJsonImport.Number(field, "coluna") == 1)
+            .OrderBy(field => StudioJsonImport.Number(field, "linha")).ToArray();
+        Assert.Equal(left.Skip(1).Append(left[0]), uxColumn.Where(field => StudioJsonImport.Text(field, "tipo") == "etiqueta")
+            .Select(field => StudioJsonImport.Text(field, "nome")));
+        Assert.Equal(new[] { "PESO", "ALTURA" }, uxColumn.Where(field => StudioJsonImport.Text(field, "etiquetaPai") == "DADOS_DO_PACIENTE" &&
+            StudioJsonImport.Text(field, "tipo") == "numero").Take(2).Select(field => StudioJsonImport.Text(field, "nome")));
+        if (realPath is null)
+            Assert.Equal(new[] { "PESO", "AJUDA", "ALTURA" }, uxColumn.Where(field => StudioJsonImport.Text(field, "etiquetaPai") == "DADOS_DO_PACIENTE")
+                .Select(field => StudioJsonImport.Text(field, "nome")));
+        var reimported = Read(output);
+        Assert.Equal(left.Skip(1).Append(left[0]), Column(reimported, 1));
+        Assert.Equal(Column(before, 2), Column(reimported, 2));
+        Assert.Equal(new[] { "PESO", "ALTURA" }, reimported.Secoes.Single(s => Token(s.Imported!) == "DADOS_DO_PACIENTE").Itens.Take(2).Select(i => Token(i.Imported!)));
+        Assert.True(Equivalent(StudioJsonImport.Export(reordered), StudioJsonImport.Export(StudioDocumentEditor.Reverse(recovered, reordered, moved))));
+        Assert.True(Equivalent(output, StudioJsonImport.Export(StudioDocumentEditor.Reverse(reordered, moved, reordered))));
+        Assert.True(Equivalent(source, StudioJsonImport.Export(before)));
+    }
+
     [Theory]
     [InlineData("[]")]
     [InlineData("{\"camposScript\":{}}")]

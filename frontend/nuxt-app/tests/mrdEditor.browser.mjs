@@ -17,9 +17,10 @@ server.middlewares.use('/test',async (_,res)=>{
   import {createApp,h} from 'vue'
   import { createRouter, createWebHashHistory, RouterView } from 'vue-router'
   import Editor from '/components/studio/StudioMrdEditor.vue'
+  import Standalone from '/components/studio/StandaloneMrd.vue'
   import '/assets/css/studio.css'
   const source={target:location.search.slice(1),name:'Exame',fields:[{name:'VR_AO',label:'Aorta',unit:'mm',measure:true},{name:'VR_MEDICO',label:'Médico'}]}
-  const router=createRouter({history:createWebHashHistory(),routes:[{path:'/',component:{render:()=>h(Editor,{source})}}]})
+  const router=createRouter({history:createWebHashHistory(),routes:[{path:'/',component:{render:()=>location.search==='?standalone'?h(Standalone):h(Editor,{source})}}]})
   const app=createApp({render:()=>h(RouterView)})
   app.provide('mrdProposal',async request=>{
     window.lastRequest=request
@@ -46,6 +47,22 @@ try {
     })
     await p.goto(server.resolvedUrls.local[0]+'test?'+target)
     const click=name=>p.getByRole('button',{name,exact:true}).click()
+    await p.locator('html').evaluate(el=>el.dataset.studioTheme='light')
+    await p.getByRole('button',{name:/Inserir variável/}).click()
+    assert.match(await p.getByLabel('Instrução para a IA').inputValue(),/Insira a variável/)
+    const draft = await p.getByLabel('Instrução para a IA').inputValue()
+    await click('Propriedades')
+    await click('Assistente de IA')
+    assert.equal(await p.getByLabel('Instrução para a IA').inputValue(),draft)
+    await p.getByRole('button',{name:/Ajustar texto/}).click()
+    assert.match(await p.getByLabel('Instrução para a IA').inputValue(),/Ajuste o texto/)
+    await p.getByRole('button',{name:/Gerar seção/}).click()
+    assert.match(await p.getByLabel('Instrução para a IA').inputValue(),/Crie a seção/)
+    await p.getByRole('button',{name:/Analisar modelo/}).click()
+    await p.getByRole('button',{name:'Aplicar alteração'}).waitFor()
+    assert.match(await p.evaluate(()=>window.lastRequest.instruction),/Revise os vínculos/)
+    await click('Cancelar')
+    await p.getByLabel('Instrução para a IA').fill('')
     await click('Ditar instrução')
     await click('Parar ditado')
     assert.equal(await p.getByLabel('Instrução para a IA').inputValue(),'Inclua VR_MEDICO no cabeçalho')
@@ -60,7 +77,8 @@ try {
     await click('Aplicar (1)')
     await p.locator('.cell').getByText('Aorta').click()
     await click('Texto')
-    const input=p.locator('aside:last-child textarea')
+    await click('Propriedades')
+    const input=p.locator('.properties textarea')
     await input.fill('Impressão')
     await input.blur()
     await p.locator('.text.element').click()
@@ -76,6 +94,11 @@ try {
     await p.getByText('Dra. Ana Exemplo',{exact:true}).waitFor()
     await p.locator('textarea').fill('Linha de teste\n'.repeat(180))
     assert.ok(await p.locator('.sheet').count()>1)
+    await p.getByLabel('Zoom').selectOption({label:'Página inteira'})
+    await click('Próxima página')
+    await p.waitForFunction(()=>document.querySelector('.pager span').textContent.trim().startsWith('2 /'))
+    await click('Página anterior')
+    await p.getByLabel('Zoom').selectOption({label:'Ajustar largura'})
     await click('Editar')
     const dl=p.waitForEvent('download')
     await click('Baixar impresso')
@@ -100,6 +123,27 @@ try {
       console.log('PagFotos.js + Quill OK')
       await ux.close()
     }
+    const direct = await browser.newPage({viewport:{width:1440,height:900}})
+    direct.setDefaultTimeout(6000)
+    await direct.goto(server.resolvedUrls.local[0]+'test?standalone')
+    const picker = direct.locator('input[type=file]').first()
+    await picker.setInputFiles({name:'modelo.json',mimeType:'application/json',buffer:Buffer.from('{"camposScript":[]}')})
+    await direct.getByRole('alert').waitFor()
+    await picker.setInputFiles({name:download.suggestedFilename(),mimeType:'application/octet-stream',buffer:await readFile(path)})
+    await direct.locator('.element.text').filter({hasText:'Impressão'}).first().dblclick()
+    const content = direct.locator('.properties textarea')
+    await content.fill('Impresso independente')
+    await content.blur()
+    const exportEvent = direct.waitForEvent('download')
+    await direct.getByRole('button',{name:'Baixar impresso'}).click()
+    const exported = await exportEvent
+    assert.equal(exported.suggestedFilename(),download.suggestedFilename())
+    const edited = await readFile(await exported.path())
+    assert.ok(readMrd(edited,target).pages.some(page=>page.elements.some(e=>e.text==='Impresso independente')))
+    await direct.locator('.mrd input[type=file]').setInputFiles({name:exported.suggestedFilename(),mimeType:'application/octet-stream',buffer:edited})
+    await direct.locator('.element.text').filter({hasText:'Impresso independente'}).first().waitFor()
+    await direct.close()
+    console.log('Editor independente',target,'OK')
     const doc=readMrd(await readFile(path),target)
     const elements=doc.pages.find(pg=>pg.number===1).elements
     assert.ok(elements.some(e=>e.text==='Impressão'))
@@ -161,7 +205,7 @@ try {
         for(const [region,label] of [[-100,'Cabeçalho de teste'],[-200,'Rodapé de teste']]){
           const element=paper.locator(`[data-region="${region}"].text`).first()
           await element.focus()
-          const field=p.locator('aside:last-child textarea')
+          const field=p.locator('.properties textarea')
           await field.fill(label)
           await field.blur()
           await element.getByText(label,{exact:true}).waitFor()
@@ -177,8 +221,17 @@ try {
         console.log(filename,'OK')
       }
     }
-    for(const width of [390,768,1440]){
-      await p.setViewportSize({width,height:844})
+    for(const width of [390,768,1366,1728,1920]){
+      await p.setViewportSize({width,height:width===1728?912:width===1920?1080:width===1366?768:844})
+      if(width<1200){
+        await click('Assistente e propriedades')
+        await p.locator('.inspector').waitFor({state:'visible'})
+        await p.keyboard.press('Escape')
+        await p.locator('.inspector').waitFor({state:'hidden'})
+      } else {
+        await p.locator('.inspector').waitFor({state:'visible'})
+        await p.locator('.library').waitFor({state:'visible'})
+      }
       await p.locator('html').evaluate((el,theme)=>el.dataset.studioTheme=theme,width===390?'dark':'light')
       assert.ok(await p.locator('.mrd').evaluate(el=>el.scrollWidth<=el.clientWidth))
     }

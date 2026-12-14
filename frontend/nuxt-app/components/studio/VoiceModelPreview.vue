@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { GestureSelection, MeasureGroupMove, MeasureMove } from '~/utils/studioGesture'
 import type { CampoScript } from '~/types/voice'
+import { compareImportedRows } from '~/utils/studioImportedLayout'
 
 const props = defineProps<{
   campos: CampoScript[]
@@ -11,6 +12,7 @@ const props = defineProps<{
   highlighted?: string[]
   normalities?:boolean
   movable?: boolean
+  imported?: boolean
   selection?: GestureSelection | null
   dragContext?: string
   dragRevision?: number
@@ -61,16 +63,17 @@ function drop(event: DragEvent, sectionId: string | null, beforeItemId: string |
 }
 
 const grouped = computed(() => {
+  const fields = props.imported ? [...props.campos].sort(compareImportedRows) : props.campos
   const sections: Array<{ id: string | null; title: string; order: number; fields: CampoScript[] }> = []
   const byToken = new Map<string, typeof sections[number]>()
-  for (const campo of props.campos) if (campo.tipo === 'etiqueta') {
+  for (const campo of fields) if (campo.tipo === 'etiqueta') {
     const title = campo.descricao ?? campo.nome ?? 'Seção'
     const section = { id: campo.id == null ? null : String(campo.id), title: props.friendly ? title : `${title} · coluna ${campo.coluna ?? 1}`, order: Number(campo.ordem ?? 0), fields: [] as CampoScript[] }
     sections.push(section); if (campo.nome) byToken.set(campo.nome, section)
   }
   let current: typeof sections[number] | null = null
 
-  for (const campo of props.campos) {
+  for (const campo of fields) {
     if (campo.tipo === 'etiqueta') {
       current = campo.nome ? byToken.get(campo.nome) ?? null : null
       continue
@@ -85,6 +88,7 @@ const grouped = computed(() => {
     current.fields.push(campo)
   }
 
+  if (props.imported) return sections
   return (props.movable ? sections.sort((a, b) => a.order - b.order) : sections)
     .map(section => ({ ...section, fields: [...section.fields].sort((a, b) => Number(a.ordem ?? 0) - Number(b.ordem ?? 0)) }))
 })

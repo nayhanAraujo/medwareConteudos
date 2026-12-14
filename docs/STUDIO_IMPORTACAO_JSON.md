@@ -25,10 +25,17 @@ as propriedades adicionais da raiz no mesmo documento canônico. Campos do
 catálogo são apenas associações: fórmulas, unidades e normalidades importadas
 não são atualizadas automaticamente.
 
+As prévias e os editores ordenam seções e medidas por `linha` dentro da coluna,
+como no Laudos UX. Usam `ordem` como posição de reserva quando falta uma linha
+numérica e a posição original em `camposScript` para desempatar. O Studio reaplica
+o critério ao reabrir um rascunho já salvo.
+
 IDs e tokens do arquivo são separados dos identificadores internos de edição.
 Renomear uma seção altera a descrição, preservando seu token. Mover/reordenar
-atualiza vínculo e posicionamento; as linhas das colunas afetadas são recalculadas
-para evitar sobreposição. Elementos sem coluna ou com coluna `-1` permanecem fora
+atualiza vínculo e posicionamento. O Studio grava a sequência escolhida em
+`linha` nas colunas afetadas e mantém a sequência relativa dos componentes
+auxiliares. O array exportado segue as posições armazenadas, com a posição
+visual registrada em `coluna` e `linha`. Elementos sem coluna ou com coluna `-1` permanecem fora
 do canvas. Botões, textos e funções auxiliares aparecem como componentes somente
 para leitura. Não é permitido excluir uma seção que ainda possua esses componentes.
 
@@ -89,6 +96,13 @@ vínculos, UTF-8/BOM, entradas inválidas, comandos atômicos, conflitos, revers
 dependências e confirmação privada/idempotente. A fixture é um modelo de
 configuração sem dados de pacientes. Executar os testes .NET após compilação
 manual ou no pipeline.
+
+O teste `VisualRowsSurviveSectionAndMeasureMovesAndJsonRoundTrip` verifica a
+posição visual após mover seção e medida, salvar, desfazer, refazer e
+reimportar. Para executar o mesmo cenário com o Ecodopplercardiograma 2023
+Funcional Studio, defina `MDW_STUDIO_LAYOUT_TEST_JSON` com o caminho local do
+arquivo. O teste abre o arquivo para leitura. `StudioDraftBlobTests` valida a
+reabertura da posição em Firebird embedded isolado.
 
 Sem compilar a aplicação, os testes frontend podem ser executados com:
 

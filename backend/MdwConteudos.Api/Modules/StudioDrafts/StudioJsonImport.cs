@@ -12,6 +12,27 @@ public static class StudioJsonImport
     public const int MaxBytes = 1024 * 1024;
     public static string Text(JsonObject node, string key) => node[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : "";
     public static int Number(JsonObject node, string key, int fallback = 0) => int.TryParse(node[key]?.ToString(), out var n) ? n : fallback;
+    private static int VisualRow(StudioImportedElement element) => Number(element.Properties, "linha", Number(element.Properties, "ordem"));
+
+    public static StudioDocument ReadDocument(string json) =>
+        OrderVisually(JsonSerializer.Deserialize<StudioDocument>(json, StudioDocumentEditor.Json)!);
+
+    private static StudioDocument OrderVisually(StudioDocument doc)
+    {
+        if (doc.ImportedJson is null) return doc;
+        var columns = doc.Secoes.GroupBy(section => section.Coluna).ToDictionary(
+            group => group.Key,
+            group => new Queue<StudioSection>(group.OrderBy(section => VisualRow(section.Imported!)).ThenBy(section => section.Imported!.Position)));
+        for (var i = 0; i < doc.Secoes.Count; i++)
+        {
+            var section = columns[doc.Secoes[i].Coluna].Dequeue();
+            doc.Secoes[i] = section with
+            {
+                Itens = section.Itens.OrderBy(item => VisualRow(item.Imported!)).ThenBy(item => item.Imported!.Position).ToList()
+            };
+        }
+        return doc;
+    }
     private static JsonObject Clone(JsonObject o) => (JsonObject)o.DeepClone();
     public static StudioDocument Parse(byte[] bytes, string fileName, IReadOnlyList<VariavelOpcao> catalog)
     {
@@ -58,16 +79,11 @@ public static class StudioJsonImport
             section.Itens.Add(new(StudioDocumentEditor.Token(), candidates.Length == 1 ? candidates[0].CodVariavel : null,
                 Text(o, "descricao"), o["geraGrafico"] is JsonValue v && v.TryGetValue<bool>(out var b) && b, Imported: element));
         }
-        sections = sections.OrderBy(s => Number(s.Imported!.Properties, "ordem")).ThenBy(s => s.Imported!.Position).ToList();
-        foreach (var section in sections) section.Itens.Sort((a,b) => {
-            var order = Number(a.Imported!.Properties, "ordem").CompareTo(Number(b.Imported!.Properties, "ordem"));
-            return order == 0 ? a.Imported.Position.CompareTo(b.Imported.Position) : order;
-        });
         var extras = Clone(root); extras.Remove("camposScript");
         var name = Path.GetFileNameWithoutExtension(fileName); if (name.Length > 120) name = name[..120];
         var doc = new StudioDocument(StudioDocumentEditor.Title(name), sections, ImportedJson: new(extras, components, Path.GetFileName(fileName)));
         StudioDocumentEditor.Shape(doc);
-        return doc;
+        return OrderVisually(doc);
     }
     private static void CheckKeys(JsonElement element)
     {
@@ -191,23 +207,29 @@ public static class StudioJsonImport
             if (section is not null && previous is not null && previous.Coluna != section.Coluna && Number(component.Properties, "coluna", -1) != -1)
                 SetNumber(component.Properties, "coluna", section.Coluna);
         }
-        var affectedColumns = new HashSet<int>();
-        foreach (var section in before.Secoes.Concat(doc.Secoes).DistinctBy(s => s.Id))
+        foreach (var column in doc.Secoes.Select(section => section.Coluna).Distinct())
         {
-            var old = before.Secoes.FirstOrDefault(s => s.Id == section.Id); var current = doc.Secoes.FirstOrDefault(s => s.Id == section.Id);
-            if (old is null || current is null || old.Coluna != current.Coluna || before.Secoes.IndexOf(old) != doc.Secoes.IndexOf(current)
-                || !old.Itens.Select(i => i.Id).SequenceEqual(current.Itens.Select(i => i.Id)))
-            { if (old is not null) affectedColumns.Add(old.Coluna); if (current is not null) affectedColumns.Add(current.Coluna); }
-        }
-        foreach (var column in affectedColumns)
-        {
+            var previous = before.Secoes.Where(section => section.Coluna == column).ToArray();
+            var current = doc.Secoes.Where(section => section.Coluna == column).ToArray();
+            if (previous.Select(section => section.Id).SequenceEqual(current.Select(section => section.Id)) &&
+                previous.Zip(current).All(pair => pair.First.Itens.Select(item => item.Id).SequenceEqual(pair.Second.Itens.Select(item => item.Id))))
+                continue;
             var row = 0;
-            foreach (var section in doc.Secoes.Where(s => s.Coluna == column))
+            foreach (var section in current)
             {
                 SetNumber(section.Imported!.Properties, "linha", row++);
                 var token = Text(section.Imported.Properties, "nome");
-                var children = section.Itens.Select(i => i.Imported!).Concat(doc.ImportedJson.Components.Where(c => Text(c.Properties, "etiquetaPai") == token && Number(c.Properties, "coluna", -1) != -1));
-                foreach (var child in children.OrderBy(c => Number(c.Properties, "ordem")).ThenBy(c => c.Position)) SetNumber(child.Properties, "linha", row++);
+                var measures = section.Itens.Select(item => item.Imported!).ToArray();
+                var auxiliary = doc.ImportedJson.Components.Where(c => Text(c.Properties, "etiquetaPai") == token && Number(c.Properties, "coluna", -1) != -1);
+                // Keep auxiliary slots in visual order while filling measure slots in the requested order.
+                var slots = measures.Concat(auxiliary).OrderBy(VisualRow).ThenBy(child => child.Position);
+                var nextMeasure = 0;
+                var measurePositions = measures.Select(element => element.Position).ToHashSet();
+                foreach (var slot in slots)
+                {
+                    var child = measurePositions.Contains(slot.Position) ? measures[nextMeasure++] : slot;
+                    SetNumber(child.Properties, "linha", row++);
+                }
             }
         }
         EnsureSafeChange(before, doc);

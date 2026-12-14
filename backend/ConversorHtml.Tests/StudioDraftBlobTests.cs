@@ -83,13 +83,22 @@ public class StudioDraftBlobTests
         Assert.Equal(2, (await Service().History(workId, 1, default)).Count);
         Assert.Equal(StudioJsonImport.Export(document), StudioJsonImport.Export((await Service().Get(workId, 1, default)).Document));
         Assert.Equal(404, (await Assert.ThrowsAsync<StudioException>(() => Service().Get(workId, 2, default))).Status);
+
+        var section = reopened.Document.Secoes.First(s => reopened.Document.Secoes.Count(other => other.Coluna == s.Coluna) > 1);
+        var move = new DraftCommand(Guid.NewGuid().ToString(), 1, "editSection",
+            JsonSerializer.SerializeToElement(new { sectionId = section.Id, name = section.Nome, column = section.Coluna, position = reopened.Document.Secoes.Count }));
+        var moved = await Service().Command(workId, 1, move, default);
+        var movedAgain = await Service().Get(workId, 1, default);
+        Assert.Equal(section.Id, movedAgain.Document.Secoes.Last(s => s.Coluna == section.Coluna).Id);
+        Assert.Equal(StudioJsonImport.Export(moved.Document), StudioJsonImport.Export(movedAgain.Document));
+
         await using (var c = await factory.OpenConnectionAsync())
-            await c.ExecuteAsync("ALTER TABLE STUDIOREVISAO ADD CONSTRAINT CK_SV_TESTE CHECK(NUMERO < 2)");
-        await Assert.ThrowsAsync<FbException>(() => Service().Command(workId, 1, command with {CommandId = Guid.NewGuid().ToString(), ExpectedRevision = 1, Payload = JsonSerializer.SerializeToElement(new {name = "Não deve gravar"})}, default));
+            await c.ExecuteAsync("ALTER TABLE STUDIOREVISAO ADD CONSTRAINT CK_SV_TESTE CHECK(NUMERO < 3)");
+        await Assert.ThrowsAsync<FbException>(() => Service().Command(workId, 1, command with {CommandId = Guid.NewGuid().ToString(), ExpectedRevision = 2, Payload = JsonSerializer.SerializeToElement(new {name = "Não deve gravar"})}, default));
         var afterFailure = await Service().Get(workId, 1, default);
-        Assert.Equal(1L, afterFailure.Revision);
+        Assert.Equal(2L, afterFailure.Revision);
         Assert.Equal("Importação revisada", afterFailure.Document.Nome);
-        Assert.Equal(2, (await Service().History(workId, 1, default)).Count);
+        Assert.Equal(3, (await Service().History(workId, 1, default)).Count);
     }
 
     private sealed class Factory(string cs) : IFirebirdConnectionFactory

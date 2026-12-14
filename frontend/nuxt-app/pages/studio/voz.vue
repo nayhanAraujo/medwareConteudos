@@ -444,7 +444,7 @@ const onNewSession = () => {
           </div>
 
           <div class="space-y-6">
-            <StudioVoiceModelPreview :campos="voiceStore.camposScript.camposScript" />
+            <StudioVoiceModelPreview :campos="voiceStore.camposScript.camposScript" :imported="voiceStore.isImported" />
             <StudioMrdEntry :disabled="showProgress || isListening || realtimeActive || !voiceStore.camposScript.camposScript.length"
               :load="() => uxMrdSource(voiceStore.sourceFileName || 'Modelo',voiceStore.camposScriptJson,voiceStore.revision)" />
             <StudioVoiceGeneratePanel
