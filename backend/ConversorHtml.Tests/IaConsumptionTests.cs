@@ -92,10 +92,26 @@ public sealed class IaConsumptionTests
             var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var store = new Store { OnSave = async ct => { entered.TrySetResult(); await release.Task.WaitAsync(ct); throw new IOException("sensitive sentinel"); } };
-            var recorder = new IaConsumptionRecorder(store, new(root)); await recorder.RecordAsync(Event());
-            var replay = recorder.ReplayAsync(); await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
-            var result = await recorder.RecordAsync(Event()).WaitAsync(TimeSpan.FromSeconds(2));
-            Assert.Equal(AiUsageRecordStatus.Spooled, result.Status); release.SetResult(); await replay;
+            var recorder = new IaConsumptionRecorder(store, new(root));
+            Assert.Equal(AiUsageRecordStatus.Spooled, (await recorder.RecordAsync(Event())).Status);
+            var replay = recorder.ReplayAsync();
+            try
+            {
+                // Synchronize with the actual save, not CI disk/thread scheduling within two seconds.
+                // Replay has its own bounded cancellation budget; early completion is a failure.
+                await Task.WhenAny(entered.Task, replay);
+                Assert.True(entered.Task.IsCompletedSuccessfully, "Replay ended before entering the store.");
+                Assert.False(replay.IsCompleted, "Replay must remain blocked in the store.");
+                var recording = recorder.RecordAsync(Event());
+                await Task.WhenAny(recording, replay);
+                Assert.False(replay.IsCompleted, "Replay ended before the concurrent event was durably recorded.");
+                Assert.Equal(AiUsageRecordStatus.Spooled, (await recording).Status);
+            }
+            finally
+            {
+                release.TrySetResult();
+                await replay;
+            }
             Assert.Equal(2, recorder.Health().Pending);
             Assert.DoesNotContain("sensitive", JsonSerializer.Serialize(recorder.Health()));
             store.OnSave = null; await recorder.ReplayAsync(); Assert.Equal(0, recorder.Health().Pending);
