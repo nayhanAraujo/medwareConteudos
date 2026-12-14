@@ -25,11 +25,13 @@ $fixture = Join-Path ([IO.Path]::GetTempPath()) ('mdw-source-test-' + [guid]::Ne
 $repo = Join-Path $fixture 'repo'
 New-Item -ItemType Directory -Path $repo | Out-Null
 $resource = 'docs/sql/scripts/add-studio-rascunhos.sql'
-$allowed = @($resource, 'docs/PRODUCAO_IIS.md', 'backend/MdwConteudos.Api/Example.cs')
+$allowed = @($resource, 'docs/PRODUCAO_IIS.md', 'backend/MdwConteudos.Api/Example.cs',
+    'docs/sql/scripts/2026-12-13-iaconsumo.sql', 'docs/IA_CONSUMO.md')
 $blocked = @('docs/usuariosMedware.html', 'docs/sql/scripts/private.sql',
     'docs/sql/scripts/add-studio-rascunhos.sql.bak', '.env', 'backend/.env.local',
     'backend/MdwConteudos.Api/appsettings.Development.local.json',
-    'backend/bd/REFERENCIAS.FDB', 'backend/private.fdb', 'backend/secret.key')
+    'backend/bd/REFERENCIAS.FDB', 'backend/private.fdb', 'backend/secret.key',
+    'docs/sql/scripts/2026-12-13-iaconsumo.sql.bak', 'docs/IA_CONSUMO.md.bak')
 foreach ($relative in @($allowed) + @($blocked)) {
     $path = Join-Path $repo $relative
     New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
@@ -66,6 +68,9 @@ foreach ($WorkingTree in @($false, $true)) {
     }
     if (-not (Is-SourceAllowed 'docs\sql\scripts\add-studio-rascunhos.sql')) {
         throw 'Windows resource path rejected.'
+    }
+    foreach ($relative in @('docs\sql\scripts\2026-12-13-iaconsumo.sql', 'docs\IA_CONSUMO.md')) {
+        if (-not (Is-SourceAllowed $relative)) { throw "Windows IA consumption path rejected: $relative" }
     }
     Write-Host "PASS: staging WorkingTree=$WorkingTree includes SQL and excludes private files."
 }

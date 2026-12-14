@@ -36,7 +36,7 @@ function Is-SourceAllowed([string]$Path) {
     if ($p -match '(^|/)(node_modules|bin[^/]*|obj|\.nuxt|\.output|\.git|\.homologacao|uploads[^/]*|bd|TestResults)(/|$)') { return $false }
     if ($p -match '(^|/)(\.env[^/]*|appsettings\..*local\.json|appsettings\.(Development|Homologacao)\.json|secrets\.json|launchSettings\.json)$') { return $false }
     if ($p -match '\.(fdb|gdb|fbk|bak|pfx|key|pem|db|sqlite\d*)$') { return $false }
-    if ($p -match '^docs/' -and $p -notmatch '(AGENTE-LAUDO-POR-VOZ|AGENTE-MODELOS-MODO-TEXTO|PRODUCAO_IIS|AUTOMACOES_CHATFAST)\.md$' -and $p -notin @('docs/sql/scripts/add-studio-rascunhos.sql','docs/sql/scripts/add-chatfast-20261120.sql')) { return $false }
+    if ($p -match '^docs/' -and $p -notmatch '(AGENTE-LAUDO-POR-VOZ|AGENTE-MODELOS-MODO-TEXTO|PRODUCAO_IIS|AUTOMACOES_CHATFAST)\.md$' -and $p -notin @('docs/sql/scripts/add-studio-rascunhos.sql','docs/sql/scripts/add-chatfast-20261120.sql','docs/sql/scripts/2026-12-13-iaconsumo.sql','docs/IA_CONSUMO.md')) { return $false }
     return $true
 }
 if ($WorkingTree) {
