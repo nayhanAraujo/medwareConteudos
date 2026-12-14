@@ -30,7 +30,7 @@ export interface ChatCommand {
 }
 export interface Thread {
   title:string
-  messages:{user:boolean;text:string;date:number}[]
+  messages:{user:boolean;text:string;date:number;origin?:string}[]
   task?:Task
   last?:string
   previous?:string

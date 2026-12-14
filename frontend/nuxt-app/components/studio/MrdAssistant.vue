@@ -16,6 +16,8 @@ const linkMove=inject<((text:string,revision:number)=>LinkedMove)|null>('studioL
 let linked:LinkedMove|undefined
 const request=inject<(input:unknown)=>Promise<Proposal>>('mrdProposal')
 const { isSupported,isListening,transcript,start,stop,reset,error:speechError }=useSpeechRecognition()
+const localOrigin='Regras locais'
+let replyOrigin=localOrigin
 let lastSubmitted:string|undefined
 const instruction=ref('')
 const pending=ref(false)
@@ -121,6 +123,7 @@ async function generate(audit=false,binding='',submitted?:string) {
   if(pending.value||isListening.value) return
   accepting=false
   clear()
+  replyOrigin=localOrigin
   const id=revision
   const text=audit?'Revise os vínculos do impresso. Sugira apenas equivalências comprovadas pelo catálogo. Para ambiguidades, apresente alternativas.':(submitted ?? instruction.value).trim()
   if(!text) return
@@ -154,12 +157,16 @@ async function generate(audit=false,binding='',submitted?:string) {
     try {
       if(!request) throw Error('IA indisponível.')
       result=await request({instruction:text,context})
+      if(id!==revision) return
+      replyOrigin=result.model==='composer-2.5'?'Composer 2.5':result.model?'IA · '+result.model:'IA do Studio'
     } catch (err) {
       if(id!==revision) return
+      replyOrigin='IA indisponível ou proposta rejeitada'
       const fallback=proposePrint(text,doc,source,doc.pages[pageIndex]!)
-      if(fallback.action==='table') {emit('measures');return}
-      if(fallback.action==='audit') {feedback.value=fallback.label;return}
+      if(fallback.action==='table') {replyOrigin='Alternativa local após falha da IA';emit('measures');return}
+      if(fallback.action==='audit') {replyOrigin='Alternativa local após falha da IA';feedback.value=fallback.label;return}
       if(fallback.action!=='insert' || !/^\s*(inclua|insira|adicione|coloque)\s+(VR_\w+|o nome do paciente|a assinatura)( no (cabeçalho|rodapé))?\s*[.!]?$/i.test(text)) throw err
+      replyOrigin='Alternativa local após falha da IA'
       result={summary:'Proposta local · '+fallback.label,operations:[{action:'insert',page:doc.pages[fallback.page]!.number,value:marker(fallback.field.name)}]}
     }
     if(id!==revision) return
@@ -175,6 +182,7 @@ async function generate(audit=false,binding='',submitted?:string) {
 }
 let offerColumn=false
 async function forwardChat(text:string){
+  replyOrigin=localOrigin
   const add=/^adicionar coluna de normalidade[.!?]?$/i.test(text) ||
     offerColumn && /^sim[.!?]?$/i.test(text)
   if(offerColumn && /^(não|nao|cancelar)[.!?]?$/i.test(text)){
@@ -213,7 +221,8 @@ async function forwardChat(text:string){
   if(/(?:alterar|mudar|renomear|trocar).*(?:nome|r[oó]tulo)/i.test(text) && !/\bpara\b/i.test(text))
     return 'Posso alterar o rótulo exibido no impresso. Selecione a célula e informe o novo texto, por exemplo “Altere o texto desta célula para Novo nome”.'
   await generate(false,'',text)
-  return [feedback.value,...(review.value?.changes || []),review.value?'Confira as alterações e confirme a proposta.':''].filter(Boolean).join('\n') || 'Confira as opções no editor.'
+  const answer=[feedback.value,...(review.value?.changes || []),review.value?'Confira as alterações e confirme a proposta.':''].filter(Boolean).join('\n') || 'Confira as opções no editor.'
+  return {text:answer,origin:replyOrigin}
 }
 function apply() {
   if(!review.value) return
@@ -226,7 +235,7 @@ function apply() {
     <div class="composer">
     <h2><i class="bi bi-stars" aria-hidden="true"/> Assistente de Impressão</h2>
     <p>Edite, otimize e gere conteúdo para o modelo.</p>
-    <StudioChat keep-open v-show="visible" :visible="visible" title="Impressão" :revision="0" :fields="[]" :disabled="pending || isListening" :review-ready="!!review" :confirm-review="apply" :decline-review="clear" :forward="forwardChat"/>
+    <StudioChat :local-origin="localOrigin" keep-open v-show="visible" :visible="visible" title="Impressão" :revision="0" :fields="[]" :disabled="pending || isListening" :review-ready="!!review" :confirm-review="apply" :decline-review="clear" :forward="forwardChat"/>
     <div class="help-trigger" ref="helpTrigger">
       <Btn variant="secondary" icon="bi-question-circle" :aria-expanded="helpOpen" aria-controls="mrd-command-help" @click="toggleHelp">O que posso fazer?</Btn>
     </div>

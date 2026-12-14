@@ -19,7 +19,7 @@ interface Operation extends Partial<Selection> {
   bold?:boolean
   align?:'left'|'center'|'right'
 }
-export interface Proposal {summary:string; operations:Operation[]; alternatives?:string[]}
+export interface Proposal {model?:string; summary:string; operations:Operation[]; alternatives?:string[]}
 
 export function printContext(doc:MrdDocument,source:MrdSource,selection:Selection,instruction='') {
   // Never forward the memo, raw document, samples, script code or registration values.

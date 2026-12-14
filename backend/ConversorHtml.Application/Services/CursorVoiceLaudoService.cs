@@ -9,6 +9,8 @@ namespace ConversorHtml.Application.Services;
 
 public class CursorVoiceLaudoService : IVoiceLaudoService
 {
+    public string ConfiguredModel => _cursorOptions.Value.Model;
+
     public Task<System.Text.Json.JsonElement> ProposeMrdAsync(object request, CancellationToken ct)
         => VoiceBridgeRunner.RunJsonAsync<System.Text.Json.JsonElement>(_cursorOptions, _voiceOptions, _logger, "mrd", request, ct, _usage);
 

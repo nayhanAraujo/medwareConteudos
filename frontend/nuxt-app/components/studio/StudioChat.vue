@@ -16,7 +16,8 @@ const props=withDefaults(defineProps<{
   disabled?:boolean
   execute?:(command:ChatCommand)=>Promise<void>
   prepare?:(text:string,itemId?:string,previous?:string)=>Promise<{commands:ChatCommand[];answer:string}>
-  forward?:(text:string)=>Promise<string>
+  forward?:(text:string)=>Promise<string|{text:string;origin:string}>
+  localOrigin?:string
   reviewReady?:boolean
   confirmReview?:()=>void
   declineReview?:()=>void
@@ -77,10 +78,10 @@ function save(){
     savingError.value=''
   }).catch(e=>{savingError.value=e.message || 'Falha ao salvar conversa.'})
 }
-function message(text:string,user=false){
+function message(text:string,user=false,origin?:string){
   if(disposed) return
   if(user && !thread.value.messages.length) thread.value.title=text.slice(0,54)
-  thread.value.messages.push({text,user,date:Date.now()})
+  thread.value.messages.push({text,user,date:Date.now(),origin:user?undefined:(origin ?? props.localOrigin)})
   nextTick(()=>log.value?.scrollTo({top:log.value.scrollHeight}))
   if(!user && read.value && 'speechSynthesis' in window && open.value){
     speech.stop()
@@ -343,7 +344,9 @@ async function respond(text:string){
     }
   }
   if(props.forward){
-    message(await props.forward(text))
+    const reply=await props.forward(text)
+    if(typeof reply==='string') message(reply)
+    else message(reply.text,false,reply.origin)
     await nextTick()
     if(!props.reviewReady && !props.keepOpen) open.value=false
   }
@@ -444,7 +447,8 @@ watch(speech.isListening,listening=>{
         <p v-if="forward && !thread.messages.length">Descreva a alteração. Revise e confirme a proposta pelo chat.</p>
         <div role="log" aria-live="polite">
           <article v-for="(entry,i) in thread.messages" :key="i" :class="{mine:entry.user}">
-            {{ entry.text }}
+            <small v-if="entry.origin" class="response-origin"><i class="bi bi-info-circle" aria-hidden="true"/> {{ entry.origin }}</small>
+            <div>{{ entry.text }}</div>
             <div class="message-actions"><button type="button" class="copy" @click="copyMessage(entry.text)">Copiar</button>
             <button v-if="entry.user" type="button" @click="question=entry.text">Editar e reenviar</button>
             <button v-if="entry.user && !pending && !thread.task" type="button" :disabled="blocked" @click="submit(entry.text)">Repetir</button></div>
@@ -504,6 +508,7 @@ article,details,.choice,input:not([type=checkbox]),textarea{padding:10px;border-
 article,pre{white-space:pre-wrap;overflow-wrap:anywhere}
 article{background:var(--color-ds-surface-elevated);margin-right:8%}
 .mine{background:var(--color-ds-primary-light);margin:10px 0 10px 8%}
+.response-origin{display:block;font-weight:600;font-size:11px;color:var(--color-ds-text-secondary);margin-bottom:4px}
 .message-actions{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
 .message-actions button{appearance:none;background:transparent;border:1px solid transparent;border-radius:7px;padding:4px 8px;min-height:32px;font:inherit;font-size:12px;color:var(--color-ds-primary-accent)}
 .message-actions button:hover{background:var(--color-ds-surface);border-color:var(--color-ds-border)}

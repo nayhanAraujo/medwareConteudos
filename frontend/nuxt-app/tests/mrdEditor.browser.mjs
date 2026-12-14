@@ -33,7 +33,8 @@ server.middlewares.use('/test',async (_,res)=>{
   if(linked) app.provide('studioLinkedMove',(text,revision)=>({summary:'Modelo · '+text,apply:async action=>window.calls.push([action,revision])}))
   app.provide('mrdProposal',async request=>{
     window.lastRequest=request
-    return {summary:'Adicionar médico',operations:[{action:'insert',page:-100,value:'<<VR_MEDICO>>'}]}
+    if(request.instruction==='Revise os vínculos do impresso') throw Error('IA indisponível no teste')
+    return {model:'composer-2.5',summary:'Adicionar médico',operations:[{action:'insert',page:-100,value:'<<VR_MEDICO>>'}]}
   })
   app.use(router)
   router.isReady().then(()=>app.mount('#app'))
@@ -96,6 +97,17 @@ try {
     await page.getByRole('button',{name:'Enviar mensagem'}).click()
     await page.getByText(/Gostaria de adicionar uma coluna/).waitFor()
     assert.equal(await prompt.inputValue(),'')
+    const reply=page.getByRole('log')
+    await reply.getByText('Regras locais',{exact:true}).waitFor()
+    const ask=async text=>{
+      await page.getByLabel('Mensagem do assistente').fill(text)
+      await page.getByRole('button',{name:'Enviar mensagem'}).click()
+    }
+    await ask('Ajuste a aparência do impresso')
+    await reply.getByText('Composer 2.5',{exact:true}).waitFor()
+    await ask('Revise os vínculos do impresso')
+    await reply.getByText('Alternativa local após falha da IA',{exact:true}).waitFor()
+    await page.evaluate(()=>{delete window.lastRequest})
     assert.equal(await page.evaluate(()=>!!window.lastRequest),false)
     await page.getByRole('button',{name:'Fechar conversa'}).click()
     const helpButton=page.getByRole('button',{name:'O que posso fazer?'})

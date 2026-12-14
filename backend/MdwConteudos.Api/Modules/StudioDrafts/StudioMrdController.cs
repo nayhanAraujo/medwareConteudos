@@ -46,7 +46,9 @@ public sealed class StudioMrdController(IPermissionService permissions, IVoiceLa
         catch (InvalidOperationException) { throw new StudioException(503, "Confira a configuração e a inicialização da IA do Studio."); }
         if (!ValidProposal(result, request.Context))
             throw new StudioException(422, "A proposta contém operações inválidas. Reformule o pedido.");
-        return Ok(result);
+        var response = System.Text.Json.Nodes.JsonNode.Parse(result.GetRawText())!.AsObject();
+        response["model"] = cursor.ConfiguredModel;
+        return Ok(response);
     }
 
     private static readonly Regex Marker = new(@"^<<VR_[\p{L}0-9_]+>>\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);

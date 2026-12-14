@@ -137,3 +137,14 @@ coluna ausente. Para incluir uma coluna em uma tabela editável, selecione-a
 e diga “Adicionar coluna de normalidade”. A proposta insere o rótulo e
 deixa os limites para preenchimento. Para editar regras clínicas, use
 o modelo de laudo associado.
+
+Para inserir uma variável do sistema pela conversa, use o nome ou o
+código VR_ e indique uma linha de referência. Por exemplo, “Adicionar
+mãe do paciente abaixo do solicitante”. Em tabelas de dados do paciente
+com vários pares de rótulo e valor, a proposta mantém o mesmo par de
+colunas da referência. Confira a proposta antes de aplicar.
+
+Cada resposta do chat MRD indica sua origem. **Regras locais** identifica
+o processamento no editor. **Composer 2.5** ou o nome do modelo configurado
+identifica a proposta devolvida pela API. **Alternativa local após falha da IA**
+indica que o editor conseguiu usar uma regra de reserva.

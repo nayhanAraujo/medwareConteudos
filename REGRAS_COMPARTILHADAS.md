@@ -97,3 +97,7 @@ Caminho canônico: REGRAS_COMPARTILHADAS.md na raiz do projeto.
 - 14/12/2026 — [Assistente conversacional](docs/STUDIO_RASCUNHOS.md#assistente-conversacional) compartilha chat entre rascunhos, voz por etapas, Flex e MRD. Aplicar o migrador de rascunhos para STUDIOCONVERSA. Histórico por proprietário com versão independente. Validar operações do chat na revisão atual, preservar referências clínicas e restringir troca de tokens de fórmula a formulas/editar. O [MRD vinculado](docs/STUDIO_MRD.md#chat-e-trabalho-associado) coordena movimentação com o modelo. Pendências de homologação incluem Cursor real, microfone físico e implantação autenticada. Foram usados bancos temporários isolados.
 
 - 14/12/2026 — [Chat do MRD](docs/STUDIO_MRD.md#chat-e-trabalho-associado) mantém a conversa aberta ao receber mensagens. Normalidades usam a seleção do impresso, com proposta de coluna em tabelas editáveis e distinção entre valor impresso e regra do modelo de laudo.
+
+- 14/12/2026 — [Assistente MRD](docs/STUDIO_MRD.md#chat-e-trabalho-associado) insere variáveis nativas por nome ou código acima ou abaixo de uma referência, preservando o par de colunas em tabelas de cadastro. Validado no Ecocardiograma V3 com Solicitante e Matric.
+
+- 14/12/2026 — [Chat do MRD](docs/STUDIO_MRD.md#chat-e-trabalho-associado) identifica a origem de cada resposta. A API informa o modelo configurado e o editor distingue regras locais, alternativa local e falha sem alternativa.
