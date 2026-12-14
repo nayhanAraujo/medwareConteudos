@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
+import { reactive, computed, ref, shallowRef, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { useStudioSwal } from '../../composables/useStudioSwal'
 import { editGrid, fitBelow } from '../../utils/mrdLayout'
+import { measureCatalog } from '../../utils/mrdRelative'
 import MrdAssistant from './MrdAssistant.vue'
 import { elementStyle, cellStyle, gridWidths, gridHeights, changeGrid } from '../../utils/mrdGrid'
 import Btn from './DsButton.vue'
@@ -14,10 +15,29 @@ import { openStandaloneMrd } from '../../utils/openStandaloneMrd'
 const props = defineProps<{source:MrdSource; initialDocument?:MrdDocument}>()
 const emit = defineEmits<{ close:[]; replace:[value:Awaited<ReturnType<typeof openStandaloneMrd>>] }>()
 const { confirm, toast } = useStudioSwal()
-const source = cloneMrd(props.source)
+const originalSource = cloneMrd(props.source)
+const source = reactive(cloneMrd(originalSource))
+const modelPicker = ref<HTMLInputElement>()
+const linkedModel = ref('')
+const catalogError = ref('')
+const loadingCatalog = ref(false)
+async function associate(event:Event) {
+  const input=event.target as HTMLInputElement
+  const file=input.files?.[0]
+  input.value=''
+  if(!file) return
+  loadingCatalog.value=true
+  catalogError.value=''
+  try {
+    source.fields=await measureCatalog(file,originalSource)
+    linkedModel.value=file.name
+  } catch(error) {
+    catalogError.value=error instanceof Error && !(error instanceof SyntaxError) ? error.message : 'Modelo inválido.'
+  } finally { loadingCatalog.value=false }
+}
 const destination=ref(source.destinations?.length===1 ? source.destinations[0] : '')
 const needsDestination=computed(()=>!!source.destinations?.length && !destination.value)
-const stale = computed(() => JSON.stringify(props.source) !== JSON.stringify(source))
+const stale = computed(() => JSON.stringify(props.source) !== JSON.stringify(originalSource))
 const doc = ref<MrdDocument>(props.initialDocument ?? createMrd(source))
 const pageIndex = ref(0)
 function firstPage() {
@@ -523,6 +543,12 @@ watch([preview, sheetIndex, pageCount], () => {
               <Btn variant="secondary" icon="bi-stars" :aria-pressed="tab==='assistant'" @click="tab='assistant'">Assistente de IA</Btn>
               <Btn variant="secondary" icon="bi-sliders" :aria-pressed="tab==='properties'" @click="tab='properties'">Propriedades</Btn>
             </div>
+          <div v-if="initialDocument && tab==='assistant' && panel!=='elements'" class="p-2 text-sm">
+            <input ref="modelPicker" type="file" hidden aria-label="Modelo de medidas" :accept="source.target==='ux'?'.json':'.dll'" @change="associate">
+            <Btn variant="secondary" :loading="loadingCatalog" @click="modelPicker?.click()">Associar modelo {{ source.target==='ux'?'Modo Texto':'Flex' }}</Btn>
+            <p v-if="linkedModel" role="status">{{ linkedModel }} · {{ source.fields.filter(f=>f.measure).length }} {{ source.fields.filter(f=>f.measure).length===1?'medida':'medidas' }}</p>
+            <p v-if="catalogError" role="alert">{{ catalogError }}</p>
+          </div>
           <MrdAssistant v-show="tab==='assistant'" :visible="tab==='assistant' && panel!=='elements'"  class="print-assistant" :source="source" :doc="doc"
             :page-index="pageIndex" :index="index" :row="row" :col="col"
             @apply="applyProposal" @measures="propose"/>

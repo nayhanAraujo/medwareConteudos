@@ -18,12 +18,22 @@ interface Operation extends Partial<Selection> {
 }
 export interface Proposal {summary:string; operations:Operation[]; alternatives?:string[]}
 
-export function printContext(doc:MrdDocument,source:MrdSource,selection:Selection) {
+export function printContext(doc:MrdDocument,source:MrdSource,selection:Selection,instruction='') {
   // Never forward the memo, raw document, samples, script code or registration values.
   const labels=new Set(source.fields.flatMap(f=>[f.label,f.unit]).filter(Boolean))
+  // Echo only words already supplied by the user, never the private original.
+  const words=instruction.match(/[\p{L}\d²³%/]+/gu) || []
+  const fold=(s:string)=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  const tokens=words.map(fold)
   function describe(value:string) {
     if (!value || /^<<VR_[\p{L}\d_]+>>$/iu.test(value)) return value
-    return labels.has(value) ? value : '[texto fixo]'
+    if(labels.has(value) || /^(?:mm|cm|m|ml|g|kg|mmHg|bpm|%|m²|cm²|ml\/m²)$/i.test(value)) return value
+    const parts=(value.match(/[\p{L}\d²³%/]+/gu)||[]).map(fold)
+    if(parts.length && parts.length<=tokens.length && parts.join('').length>=3) {
+      const start=tokens.findIndex((word,i)=>word===parts[0] && parts.every((part,j)=>part===tokens[i+j]))
+      if(start>=0) return words.slice(start,start+parts.length).join(' ')
+    }
+    return '[texto fixo]'
   }
   const pages=doc.pages.map(p=>({
     number:p.number,

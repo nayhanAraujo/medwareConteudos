@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, inject, ref, shallowRef, watch, onBeforeUnmount } from 'vue'
+import { relativeMeasure } from '../../utils/mrdRelative'
 import Btn from './DsButton.vue'
 import { useSpeechRecognition } from '../../composables/useSpeechRecognition'
 import type { MrdSource, MrdDocument } from '../../utils/mrdTypes'
@@ -13,6 +14,7 @@ const { isSupported,isListening,transcript,start,stop,reset,error:speechError }=
 const instruction=ref('')
 const pending=ref(false)
 const feedback=ref('')
+const bindings=ref<MrdSource['fields']>([])
 const choices=ref<string[]>([])
 const review=shallowRef<ReturnType<typeof reviewPrint>>()
 const missing=computed(()=>unknownMrd(props.doc,props.source))
@@ -25,10 +27,10 @@ function clear() {
   revision++
   pending.value=false
   feedback.value=''
-  choices.value=[]
+  bindings.value=[]; choices.value=[]
   review.value=undefined
 }
-watch([instruction,selection,()=>props.doc],clear,{deep:true,flush:'sync'})
+watch([instruction,selection,()=>props.source.fields,()=>props.doc],clear,{deep:true,flush:'sync'})
 watch(transcript,text=>{
   if (accepting) instruction.value=[beforeVoice,text].filter(Boolean).join(' ')
 })
@@ -76,7 +78,7 @@ const tip=computed(()=>{
   return 'Selecione um texto, tabela ou elemento do modelo e use o assistente para editá-lo.'
 })
 
-async function generate(audit=false) {
+async function generate(audit=false,binding='') {
   if(pending.value||isListening.value) return
   accepting=false
   clear()
@@ -86,7 +88,14 @@ async function generate(audit=false) {
   pending.value=true
   try {
     const {doc,source,pageIndex}=props
-    const context=printContext(doc,source,selection.value)
+    const local=!audit && relativeMeasure(text,doc,source,selection.value,binding)
+    if(local) {
+      feedback.value=local.summary
+      if(local.proposal) review.value=reviewPrint(doc,source,local.proposal)
+      else bindings.value=local.options || []
+      return
+    }
+    const context=printContext(doc,source,selection.value,text)
     let result:Proposal
     try {
       if(!request) throw Error('IA indisponível.')
@@ -137,6 +146,10 @@ function apply() {
       <p v-if="pending">Analisando o impresso…</p>
       <p v-else-if="feedback">{{ feedback }}</p>
     </div>
+    <select v-if="bindings.length" class="w-full rounded border border-ds-divider bg-ds-surface p-2" aria-label="Vincular medida" @change="generate(false,($event.target as HTMLSelectElement).value)">
+      <option disabled selected value="">Selecione a variável</option>
+      <option v-for="field in bindings" :key="field.name" :value="field.name">{{ field.label }} · {{ field.name }} {{ field.unit }}</option>
+    </select>
     <button v-for="choice in choices" :key="choice" class="choice" type="button" @click="instruction=choice">{{ choice }}</button>
     <template v-if="review">
       <ul><li v-for="(change,i) in review.changes" :key="i">{{ change }}</li></ul>

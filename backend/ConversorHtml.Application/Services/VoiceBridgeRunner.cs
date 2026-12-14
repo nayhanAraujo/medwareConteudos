@@ -8,6 +8,8 @@ using Microsoft.Extensions.Options;
 
 namespace ConversorHtml.Application.Services;
 
+public sealed class MrdProviderException(string message) : InvalidOperationException(message);
+
 internal static class VoiceBridgeRunner
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -144,6 +146,8 @@ internal static class VoiceBridgeRunner
                 if (command is "structure" or "mrd")
                 {
                     logger.LogError("Voice bridge estruturado falhou, exit {Exit}; conteúdo omitido.", process.ExitCode);
+                    if (command == "mrd")
+                        throw new MrdProviderException("O provedor de IA falhou ao processar o pedido. Tente novamente ou confira a configuração do serviço.");
                     throw new InvalidOperationException("Não foi possível interpretar os comandos. O modelo importado foi preservado.");
                 }
                 logger.LogError("Voice bridge falhou ({Command}, exit {Exit}); conteúdo omitido.", command, process.ExitCode);
@@ -151,6 +155,8 @@ internal static class VoiceBridgeRunner
             }
 
             var output = stdout.ToString().Trim();
+            if (command == "mrd" && string.IsNullOrWhiteSpace(output))
+                throw new MrdProviderException("A IA não retornou conteúdo. Tente novamente.");
             if (string.IsNullOrWhiteSpace(output))
             {
                 throw new InvalidOperationException("Voice bridge retornou saída vazia.");

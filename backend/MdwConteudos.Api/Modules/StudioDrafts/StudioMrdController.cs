@@ -38,10 +38,12 @@ public sealed class StudioMrdController(IPermissionService permissions, IVoiceLa
         JsonElement result;
         try { result = await cursor.ProposeMrdAsync(request, ct); }
         catch (TimeoutException) { throw new StudioException(504, "A IA não respondeu a tempo."); }
-        catch (Exception ex) when (ex is InvalidOperationException or IOException or JsonException or System.ComponentModel.Win32Exception)
-        {
-            throw new StudioException(502, "Não foi possível gerar a proposta. O impresso foi preservado.");
-        }
+        catch (MrdProviderException ex) { throw new StudioException(502, ex.Message); }
+        catch (JsonException) { throw new StudioException(502, "A IA retornou uma resposta com formato inválido. Reformule o pedido."); }
+        catch (FileNotFoundException) { throw new StudioException(503, "Componente de impressão da IA não instalado no servidor."); }
+        catch (System.ComponentModel.Win32Exception) { throw new StudioException(503, "Não foi possível iniciar o processo de IA no servidor."); }
+        catch (IOException) { throw new StudioException(502, "Falha de comunicação com o processo de IA."); }
+        catch (InvalidOperationException) { throw new StudioException(503, "Confira a configuração e a inicialização da IA do Studio."); }
         if (!ValidProposal(result, request.Context))
             throw new StudioException(422, "A proposta contém operações inválidas. Reformule o pedido.");
         return Ok(result);

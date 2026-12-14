@@ -6,8 +6,19 @@ No Studio, escolha **Editor MRD** (`/studio/mrd`) e **Abrir MRD ou JSON**.
 O acesso usa as permissões de visualização e conversão do Studio. Escolha um
 arquivo Designer Report 1.0 (.mrd) ou MDocumento do LaudosUX (.json) de até
 20 MB. O editor usa as variáveis nativas e os vínculos encontrados no arquivo.
-Confira os vínculos próprios no modelo de origem. Para sugerir medidas ausentes
-com o catálogo completo, abra a impressão pelo modelo conforme descrito abaixo.
+Confira os vínculos próprios no modelo de origem. Na aba **Assistente de IA**, use **Associar modelo Modo Texto** para ler o
+JSON com camposScript ou **Associar modelo Flex** para ler a DLL correspondente.
+A associação é opcional, local e vale para o impresso aberto. Acrescenta apenas
+as medidas numéricas ao catálogo. Ao trocar de modelo, confira os vínculos anteriores.
+
+Por exemplo, digite **Adicione o Volume do AE abaixo do Atrio esquerdo**.
+O navegador procura o rótulo na primeira coluna, aceita acima ou abaixo e usa
+a segunda coluna para o vínculo e a terceira para a unidade, quando indicada.
+Se houver mais de uma linha com o mesmo nome, selecione a de referência.
+Se faltar uma correspondência única no catálogo, escolha a variável ou associe
+um modelo e gere novamente. Confira nome, variável e unidade antes de aplicar.
+A linha herda a formatação, sem copiar limites. Tabelas Flex importadas
+com estrutura protegida continuam bloqueadas para inserção de linhas.
 
 Use **Baixar impresso** para obter o arquivo editado no formato original.
 **Abrir MRD** também permite trocar de formato no editor independente.
@@ -31,7 +42,7 @@ Em telas com menos de 1200 px, use **Inserir** ou **Assistente e propriedades** 
 
 Digite ou clique no microfone, fale e pare o ditado. Revise a transcrição em português antes de escolher **Gerar proposta**. O navegador precisa oferecer reconhecimento de fala e acesso ao microfone. O botão **Revisar vínculos** solicita uma análise das variáveis do documento.
 
-O Studio envia a instrução e a estrutura do impresso à rota `POST /api/studio/mrd/proposal`. A API usa o provedor Cursor do Modo Voz. Textos fixos fora do catálogo são ocultados e o contexto omite o corpo do laudo e o arquivo bruto. A proposta exibe as operações antes da confirmação. Se houver alternativas, escolha uma e gere a proposta novamente. **Aplicar alteração** registra o conjunto em um único passo de desfazer. Editar o documento ou mudar a seleção invalida propostas pendentes. Se o serviço estiver indisponível, comandos simples de inserção, conferência e seleção de medidas podem ser atendidos localmente.
+Para os demais pedidos, o Studio envia a instrução e a estrutura do impresso à rota `POST /api/studio/mrd/proposal`. A API usa o provedor Cursor do Modo Voz. Textos fixos fora do catálogo são ocultados, exceto unidades reconhecidas e palavras já fornecidas na instrução e o contexto omite o corpo do laudo e o arquivo bruto. A proposta exibe as operações antes da confirmação. Se houver alternativas, escolha uma e gere a proposta novamente. **Aplicar alteração** registra o conjunto em um único passo de desfazer. Editar o documento ou mudar a seleção invalida propostas pendentes. Se o serviço estiver indisponível, comandos simples de inserção, conferência e seleção de medidas podem ser atendidos localmente.
 
 O LaudosUX resolve título, subtítulo e paginação durante a impressão. Os vínculos de agendamento incluem a data do exame, o número da execução, a data de nascimento, o sexo, a idade, o convênio e o solicitante. No Eco V2, confira a origem de VR_MATRICULA e VR_REGISTRO antes de substituir essas variáveis.
 

@@ -40,3 +40,25 @@ test('Vínculos, criação de linha e estilo em uma proposta reversível',()=>{
   assert.throws(()=>reviewPrint(doc,source,{...suggestion,operations:[...suggestion.operations,{...base,action:'set',value:'<<VR_INEXISTENTE>>'}]}))
   assert.deepEqual(writeMrd(doc,'ux'),before)
 })
+
+import { relativeMeasure } from '../utils/mrdRelative.ts'
+test('Inserção acima exige escolha entre homônimos e preserva a linha antiga',()=>{
+  const doc=matrix()
+  const page=doc.pages[3]!
+  const index=page.elements.findIndex(e=>e.cells)
+  const selection={page:page.number,index,row:0,col:0}
+  const cmd='Insira o Átrio esquerdo acima do Rótulo privado'
+  const ambiguous={...source,fields:[...source.fields,{name:'VR_AE2',label:'Átrio esquerdo',measure:true}]}
+  assert.ok(relativeMeasure(cmd,doc,ambiguous,selection)?.options?.length)
+  const result=relativeMeasure(cmd,doc,ambiguous,selection,'VR_AE2')!
+  const {next}=reviewPrint(doc,ambiguous,result.proposal!)
+  assert.deepEqual(next.pages[3]!.elements[index]!.cells,[['Átrio esquerdo','<<VR_AE2>>'],['Rótulo privado','<<VR_AO>>']])
+  assert.equal(page.elements[index]!.cells!.length,1)
+  assert.throws(()=>relativeMeasure('Inclua AE abaixo de desconhecido',doc,source,selection),/Referência/)
+})
+test('Referência estrutural só reproduz palavras da instrução',()=>{
+  const doc=matrix()
+  const data=JSON.stringify(printContext(doc,source,{page:1,index:1,row:0,col:1},'Edite o Rotulo privado'))
+  assert.match(data,/Rotulo privado/)
+  assert.doesNotMatch(data,/Rótulo privado|Texto reservado/)
+})
