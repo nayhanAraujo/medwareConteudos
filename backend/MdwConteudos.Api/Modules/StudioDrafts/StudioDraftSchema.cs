@@ -33,7 +33,7 @@ public static class StudioDraftSchema
             await c.ExecuteAsync(new CommandDefinition("INSERT INTO STUDIOMODELOESTADO(CODMODELO,VERSAO) SELECT M.CODMODELO,0 FROM MODELOMODOTEXTO M WHERE NOT EXISTS(SELECT 1 FROM STUDIOMODELOESTADO S WHERE S.CODMODELO=M.CODMODELO)", transaction: tx, cancellationToken: ct));
             tx.Commit();
         }
-        foreach (var name in new[] { "PK_STUDIORASCUNHO", "PK_STUDIOREVISAO", "UNQ_SV_COMANDO", "FK_SR_CODUSUARIO", "FK_SV_CODRASCUNHO", "PK_STUDIOMODELOESTADO", "PK_STUDIOPUBLICACAO" })
+        foreach (var name in new[] { "PK_STUDIORASCUNHO", "PK_STUDIOREVISAO", "UNQ_SV_COMANDO", "FK_SR_CODUSUARIO", "FK_SV_CODRASCUNHO", "PK_STUDIOMODELOESTADO", "PK_STUDIOPUBLICACAO", "PK_STUDIOCONVERSA", "FK_STUDIOCONVERSA_CODRASCUNHO" })
             if (await c.ExecuteScalarAsync<int>(new CommandDefinition("SELECT COUNT(*) FROM RDB$RELATION_CONSTRAINTS WHERE RDB$CONSTRAINT_NAME=@name", new { name }, cancellationToken: ct)) != 1)
                 throw new InvalidOperationException("Esquema Studio incompatível: " + name);
     }

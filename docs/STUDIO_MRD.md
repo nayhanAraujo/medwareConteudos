@@ -112,3 +112,28 @@ As tabelas precisam ter o mesmo número de colunas. A última linha de uma
 tabela e a estrutura protegida de tabelas Flex importadas ficam preservadas.
 Em telas com os painéis lado a lado, arraste a divisória do Assistente ou
 use as setas com a divisória em foco para ajustar a largura.
+
+### Chat e trabalho associado
+
+O botão **Assistente Studio** apresenta as propostas e permite aprovar ou
+cancelar pelo chat. Para sincronizar uma movimentação, abra o MRD pelo
+rascunho salvo e solicite “Mova Átrio Esquerdo abaixo de Raiz Aórtica no
+modelo e na impressão”. A referência precisa identificar uma linha e uma
+medida em cada ambiente. Confira as duas operações. O editor valida o
+impresso, exige a revisão esperada do trabalho e atualiza a folha após
+a confirmação do servidor. Desfazer e refazer pela impressão também conferem
+a revisão do modelo. O arquivo editado continua local e exige download.
+Uma interrupção entre o salvamento do modelo e a atualização local exige
+revisar o histórico do rascunho e o arquivo. Reabra pela revisão atual
+antes de iniciar outra movimentação vinculada.
+
+No chat do MRD, **Enviar mensagem** mantém a conversa aberta. Confirme ou
+cancele a proposta no próprio chat. A instrução do painel tradicional
+continua disponível para edição independente.
+
+O MRD controla os dados exibidos na impressão. Solicitações de normalidade
+consideram a tabela selecionada e distinguem valores já exibidos de uma
+coluna ausente. Para incluir uma coluna em uma tabela editável, selecione-a
+e diga “Adicionar coluna de normalidade”. A proposta insere o rótulo e
+deixa os limites para preenchimento. Para editar regras clínicas, use
+o modelo de laudo associado.

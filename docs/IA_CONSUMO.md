@@ -6,6 +6,14 @@ Disponível na Biblioteca, aba Configurações, cartão **IA e Consumo**, em `/b
 
 O painel consulta dois históricos independentes e permite testar manualmente as credenciais configuradas no servidor. Não permite editar chaves. A coleta central exige a migração explícita de `IACONSUMO`, descrita abaixo; a listagem antiga de análises de Orçamentos continua compatível.
 
+## Leitura do painel
+
+**Consumo** abre com os últimos 30 dias em Brasília. Escolha 7, 30 ou 90 dias ou ajuste as datas, o módulo e o provedor. Em **Mais filtros**, selecione o modelo, a operação e a inclusão dos testes de conexão. Use **Aplicar** para atualizar a consulta ou **Limpar** para voltar ao padrão. Trocar de aba preserva os resultados e filtros da página.
+
+A taxa de falhas divide as falhas por todas as tentativas registradas, incluindo cancelamentos no denominador. Sem tentativas, a taxa fica sem dados. O gráfico e a tabela diária mostram os dias com registros. Compare por módulo, provedor ou par de modelos solicitado e retornado. O detalhamento de tokens mostra a cobertura de cada categoria. Custos permanecem separados por moeda, sem estimativa ou conversão.
+
+**Integrações e testes** reúne o inventário e a verificação manual. **Análises de Orçamentos** mantém filtros e contagens próprios. Uma análise pode envolver mais de uma tentativa.
+
 ## Inventário
 
 `GET /api/web/ia/integracoes` retorna somente módulo, finalidade, provedor, modelo/deployment configurado, estado da configuração e cobertura do histórico. A seleção segue a resolução atual de provedores da aplicação:

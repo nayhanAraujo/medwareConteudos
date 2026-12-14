@@ -97,3 +97,68 @@ Use **Baixar JSON** ou **Abrir como novo trabalho** após a revisão. O segundo
 caminho abre a confirmação de importação JSON do Studio e cria um trabalho
 temporário de voz. Revise as associações de catálogo nesse diálogo. A conversão
 não publica um modelo e mantém o arquivo Flex de origem.
+
+## Assistente conversacional
+
+O botão **Assistente Studio** abre o chat no rascunho integrado e no modo
+por etapas. O painel aceita texto, ditado, leitura pelo navegador e escuta
+contínua opcional. Em **Voz e preferências**, configure a frase de ativação.
+O padrão é “Olá assistente”. Diga a frase e o pedido juntos. Uma pergunta
+pendente aceita resposta curta. O navegador precisa oferecer reconhecimento
+de fala e acesso ao microfone. A leitura pode ser interrompida. Ao fechar
+o painel, ocultar a aba ou sair do componente, a escuta é suspensa.
+
+### Roteiro de uso
+
+1. Peça “Quero alterar uma normalidade”. Escolha uma medida na lista ou
+   informe o nome. Revise a referência exibida, selecione a população e
+   informe cada intervalo na unidade da medida. Confira os valores nos
+   campos numéricos antes de aplicar. Use **Pausar** e **Retomar** para
+   interromper a coleta. O editor detalhado trata classes, notas e idade.
+2. Para movimentar, use “Mova Peso abaixo de Altura”. O comando simples usa
+   correspondência exata e aplica a mudança reversível. Homônimos exigem
+   desambiguação. Exclusão e edição de limites passam por confirmação.
+3. Nos rascunhos JSON importados, use “Configure 2 casas decimais para Peso”
+   ou “Altere a unidade de Peso para kg”. Confira a coerência dos limites e
+   das fórmulas, pois editar o rótulo da unidade preserva os valores.
+   “Substitua VR_ANTIGA por VR_NOVA na fórmula de Resultado” requer
+   formulas/editar e outra medida já presente. Essa operação troca tokens
+   em expressões simples e rejeita ciclos, literais e comentários.
+4. Para criar uma seção, diga “Crie a seção Observações na coluna 1”.
+   O planejamento estrutural de rascunhos salvos também aceita lotes
+   compatíveis de até 20 operações, validados antes da confirmação.
+5. **Conversas e histórico** permite buscar, renomear e excluir conversas
+   e rever versões. Editar uma mensagem copia o texto para um novo envio.
+   A restauração cria outra revisão. Ao mudar a revisão, o editor invalida
+   propostas e tarefas antigas.
+
+### Persistência, limites e implantação
+
+O chat integrado usa GET e POST em /api/studio/assistente/{id}. O servidor
+confere o usuário proprietário e a versão da conversa sob bloqueio do
+rascunho. STUDIOCONVERSA contém o conjunto de conversas de cada trabalho,
+com limite de 2 MB por solicitação. O código do usuário vem do rascunho.
+Excluir o trabalho pelo serviço também exclui suas conversas. Uma gravação
+concorrente recebe conflito. Copie o texto ainda pendente antes de reabrir.
+Os painéis temporários, Flex e MRD guardam o chat durante a montagem do
+componente. A confirmação de propostas Flex e MRD usa o editor correspondente.
+
+Aplique o migrador oficial com StudioDrafts:Enabled em ambiente autorizado
+após backup, conferência do banco e parada dos componentes envolvidos.
+O script add-studio-rascunhos.sql adiciona STUDIOCONVERSA de forma idempotente
+pelo migrador. Publique API, bridge e Nuxt compatíveis. Se a atualização falhar,
+interrompa o deploy, confira os logs e restaure o conjunto anterior e o backup.
+O histórico no banco contém mensagens e deve ter os controles de acesso do
+rascunho. A edição das referências depende de StudioDrafts:NormalitiesEnabled.
+
+POST /api/studio/assistente/{id}/proposta exige studio/voz. O provedor
+Cursor usa Cursor:Model, com composer-2.5 como padrão, e registra a operação
+voz-chat em IA e Consumo. O processo isolado recebe a instrução, eventual
+pedido pendente e uma projeção das seções e códigos. A filtragem por padrões
+tem cobertura limitada. Use modelos e instruções sem dados de pacientes,
+segredos ou credenciais. A cota de planejamento por usuário é configurada
+em StudioDrafts:ChatPorDia:Padrao (100 tentativas) e pode ser substituída
+por StudioDrafts:ChatPorDia:<código do usuário>. O contador é diário UTC
+por instância, mantido no perfil local do serviço em Medware/Studio/Conversas.
+Os comandos locais dispensam essa chamada e os demais provedores seguem
+os limites próprios de cada editor.

@@ -63,7 +63,7 @@ public sealed class AiProviderUsageTests
         Assert.Null(e.ActualCost);Assert.DoesNotContain("PRIVATE",JsonSerializer.Serialize(e));
     }
     [Theory]
-    [InlineData("mrd")] [InlineData("structure")] [InlineData("bootstrap")] [InlineData("apply")] [InlineData("export")]
+    [InlineData("chat")] [InlineData("mrd")] [InlineData("structure")] [InlineData("bootstrap")] [InlineData("apply")] [InlineData("export")]
     public async Task EveryVoiceOperationPropagatesSanitizedBridgeMetadata(string command)
     {
         var directory=Directory.CreateTempSubdirectory("usage-fake-voice-");
@@ -80,6 +80,7 @@ public sealed class AiProviderUsageTests
             var session=new ConversorHtml.Domain.Models.VoiceSession();
             switch(command)
             {
+                case "chat":await service.ChatAsync(new {},default);break;
                 case "mrd":await service.ProposeMrdAsync(new {},default);break;
                 case "structure":await service.PlanStructureAsync(new {},new {},"mock");break;
                 case "bootstrap":using(var image=new MemoryStream([1,2,3])) await service.BootstrapFromImageAsync(image,"mock.png");break;

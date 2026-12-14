@@ -64,3 +64,42 @@ export function iaCostText(cost: IaCurrency) {
   const fraction = (match[3] || '').replace(/0+$/, '')
   return `${cost.currency} ${match[1]}${integer}${fraction ? ',' + fraction : ''}`
 }
+
+export type IaDimension = 'module' | 'provider' | 'model' | 'day'
+
+// The API uses DECIMAL(28,12). Add integer units before formatting for display.
+function costUnits(value: IaCurrency['total']) {
+  const [whole, fraction = ''] = (typeof value === 'number' ? value.toFixed(12) : value).split('.')
+  return BigInt(whole + fraction.padEnd(12, '0'))
+}
+
+export function iaCompare(groups: IaCallReport['groups'], dimension: IaDimension) {
+  function createRow(name: string, requested: string | null) {
+    return { name, requested, attempts: 0, succeeded: 0, failed: 0, cancelled: 0,
+      tokens: { total: null, samples: 0 } as IaMetric, costs: new Map<string, IaCurrency>() }
+  }
+  const rows = new Map<string, ReturnType<typeof createRow>>()
+  for (const group of groups) {
+    const requested = dimension === 'model' ? group.requestedModel ?? null : null
+    const name = group[dimension] ?? ''
+    const key = JSON.stringify([name, requested])
+    const row = rows.get(key) ?? createRow(name, requested)
+    rows.set(key, row)
+    const t = group.totals
+    for (const field of ['attempts', 'succeeded', 'failed', 'cancelled'] as const) row[field] += t[field]
+    if (dimension === 'day') continue
+    if (t.totalTokens.samples && t.totalTokens.total !== null) {
+      row.tokens.total = (row.tokens.total ?? 0) + t.totalTokens.total
+      row.tokens.samples += t.totalTokens.samples
+    }
+    for (const cost of t.costs) {
+      if (!cost.samples) continue
+      const prior = row.costs.get(cost.currency)
+      const units = costUnits(prior?.total ?? '0') + costUnits(cost.total)
+      const digits = String(units).replace('-', '').padStart(13, '0')
+      const total = (units < 0 ? '-' : '') + digits.slice(0, -12) + '.' + digits.slice(-12)
+      row.costs.set(cost.currency, { currency: cost.currency, total, samples: (prior?.samples ?? 0) + cost.samples })
+    }
+  }
+  return [...rows.values()].sort((a, b) => dimension === 'day' ? a.name.localeCompare(b.name) : b.attempts - a.attempts)
+}

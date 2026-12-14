@@ -16,12 +16,21 @@ server.middlewares.use('/test',async (_,res)=>{
   <script type="module">
   import {createApp,h} from 'vue'
   import { createRouter, createWebHashHistory, RouterView } from 'vue-router'
+  import {openStandaloneMrd} from '/utils/openStandaloneMrd.ts'
+  import Chat from '/components/studio/StudioChat.vue'
+  const chatProps={title:'Teste',revision:1,fields:[{id:'a',name:'Átrio',section:'A',summary:'Sem normalidade',unit:'mm'}],
+    execute:async cmd=>window.applied=cmd,
+    archive:{load:async()=>({version:'1',threads:JSON.parse(sessionStorage.getItem('threads')||'[]')}),
+      save:async(version,threads)=>{sessionStorage.setItem('threads',JSON.stringify(threads));return {version}}}}
   import Editor from '/components/studio/StudioMrdEditor.vue'
   import Standalone from '/components/studio/StandaloneMrd.vue'
   import '/assets/css/studio.css'
   const source={target:location.search.slice(1),name:'Exame',fields:[{name:'VR_AO',label:'Aorta',unit:'mm',measure:true},{name:'VR_MEDICO',label:'Médico'}]}
-  const router=createRouter({history:createWebHashHistory(),routes:[{path:'/',component:{render:()=>location.search==='?standalone'?h(Standalone):h(Editor,{source})}}]})
+  const linked=location.search==='?linked'?await openStandaloneMrd(new File([Uint8Array.from(atob(window.fixture),x=>x.charCodeAt(0))],'teste.json')):null
+  if(linked) linked.source.revision=5
+  const router=createRouter({history:createWebHashHistory(),routes:[{path:'/',component:{render:()=>linked?h(Editor,{source:linked.source,initialDocument:linked.document}):location.search==='?chat'?h(Chat,chatProps):location.search==='?standalone'?h(Standalone):h(Editor,{source})}}]})
   const app=createApp({render:()=>h(RouterView)})
+  if(linked) app.provide('studioLinkedMove',(text,revision)=>({summary:'Modelo · '+text,apply:async action=>window.calls.push([action,revision])}))
   app.provide('mrdProposal',async request=>{
     window.lastRequest=request
     return {summary:'Adicionar médico',operations:[{action:'insert',page:-100,value:'<<VR_MEDICO>>'}]}
@@ -33,6 +42,48 @@ server.middlewares.use('/test',async (_,res)=>{
 await server.listen()
 const browser=await chromium.launch({channel:'chrome',headless:true})
 try {
+  const chat=await browser.newPage()
+  chat.setDefaultTimeout(5000)
+  chat.on('pageerror',e=>console.error(e.message))
+  await chat.addInitScript(()=>{
+    window.SpeechRecognition=class {
+      start(){window.dictate=text=>this.onresult({results:[[{transcript:text}]]})}
+      stop(){this.onend?.()}
+      abort(){}
+    }
+  })
+  await chat.goto(server.resolvedUrls.local[0]+'test?chat')
+  const chatButton=name=>chat.getByRole('button',{name,exact:true})
+  await chatButton('Assistente Studio').click()
+  await chatButton('Alterar normalidade').click()
+  await chatButton('Átrio · A').click()
+  await chatButton('Pausar').click()
+  await chatButton('Retomar').click()
+  await chatButton('Ambos').click()
+  const say=async text=>{
+    await chat.getByLabel('Mensagem do assistente').fill(text)
+    await chatButton('Enviar mensagem').click()
+  }
+  await say('1 a 2')
+  await chat.waitForFunction(()=>sessionStorage.threads?.includes('intervalo masculino'))
+  await chat.reload()
+  await chatButton('Assistente Studio').click()
+  await say('3 a 4')
+  assert.equal(await chat.evaluate(()=>window.applied),undefined)
+  await chatButton('Aplicar alterações').click()
+  assert.deepEqual(await chat.evaluate(()=>window.applied.payload.normality.faixas),[{sexo:'F',min:1,max:2},{sexo:'M',min:3,max:4}])
+  await chat.getByText('Voz e preferências').click()
+  await chatButton('Conversação contínua').click()
+  await chat.evaluate(()=>window.dictate('Olá assistente, quero alterar uma normalidade'))
+  await chat.getByRole('searchbox',{name:'Buscar medida'}).waitFor()
+  await chatButton('Encerrar conversa por voz').click()
+  await chatButton('Cancelar').click()
+  await chatButton('Nova conversa').click()
+  await chat.setViewportSize({width:390,height:844})
+  const bounds=await chat.locator('.conversation').boundingBox()
+  assert.ok(bounds.x>=0 && bounds.x+bounds.width<=390)
+  await chat.close()
+  console.log('Chat, retomada e revisão OK')
   if(process.env.MRD_V3) {
     const page=await browser.newPage({viewport:{width:1788,height:950}})
     page.setDefaultTimeout(6000)
@@ -40,6 +91,13 @@ try {
     await page.goto(server.resolvedUrls.local[0]+'test?standalone')
     await page.locator('input[type=file]').first().setInputFiles(process.env.MRD_V3)
     const prompt=page.getByLabel('Instrução para a IA')
+    await page.getByRole('button',{name:'Assistente Studio',exact:true}).click()
+    await page.getByLabel('Mensagem do assistente').fill('Quero alterar uma normalidade')
+    await page.getByRole('button',{name:'Enviar mensagem'}).click()
+    await page.getByText(/Gostaria de adicionar uma coluna/).waitFor()
+    assert.equal(await prompt.inputValue(),'')
+    assert.equal(await page.evaluate(()=>!!window.lastRequest),false)
+    await page.getByRole('button',{name:'Fechar conversa'}).click()
     const helpButton=page.getByRole('button',{name:'O que posso fazer?'})
     await helpButton.click()
     const search=page.getByRole('searchbox',{name:'Buscar comandos'})
@@ -142,6 +200,21 @@ try {
     assert.equal(await page.evaluate(()=>!!window.lastRequest),false)
     await page.close()
     console.log('V3 independente OK')
+    const pair=await browser.newPage({viewport:{width:1600,height:950}})
+    pair.setDefaultTimeout(6000)
+    await pair.addInitScript(value=>{window.fixture=value;window.calls=[]},(await readFile(process.env.MRD_V3)).toString('base64'))
+    await pair.goto(server.resolvedUrls.local[0]+'test?linked')
+    await pair.getByRole('button',{name:'Assistente Studio'}).click()
+    await pair.getByLabel('Mensagem do assistente').fill('Mova Átrio Esquerdo abaixo de Volume diastólico final do VE no modelo e na impressão')
+    await pair.getByRole('button',{name:'Enviar mensagem'}).click()
+    await pair.getByRole('log').getByText(/Modelo · Mova/).waitFor()
+    assert.deepEqual(await pair.evaluate(()=>window.calls),[])
+    await pair.getByRole('button',{name:'Aplicar proposta'}).click()
+    await pair.getByRole('button',{name:'Desfazer',exact:true}).click()
+    await pair.getByRole('button',{name:'Refazer',exact:true}).click()
+    assert.deepEqual(await pair.evaluate(()=>window.calls),[['move',5],['undo',5],['redo',5]])
+    await pair.close()
+    console.log('Revisão conjunta OK')
   }
   for(const target of ['ux','flex']){
     const p=await browser.newPage({viewport:{width:1400,height:920}})

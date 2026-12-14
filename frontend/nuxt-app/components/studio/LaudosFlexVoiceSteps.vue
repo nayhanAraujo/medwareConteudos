@@ -60,6 +60,12 @@ async function useExample(example: FlexCommandExample) {
 
 defineExpose({ openGuide })
 
+async function forwardChat(text:string){
+  transcript.value=text
+  await nextTick()
+  await prepare()
+  return error.value || review.value?.summaries.join('\n') || 'Confira as opções de campos no editor Flex.'
+}
 async function prepare() {
   if (preparing.value) return
   preparing.value = true
@@ -102,6 +108,7 @@ function apply() {
 
 <template>
   <StudioDsCard title="Instrução por voz ou texto">
+    <StudioChat :title="guideName || 'Laudos Flex'" :fields="[]" :revision="0" :disabled="disabled || preparing || isListening" :review-ready="!!review" :confirm-review="apply" :decline-review="()=>review=undefined" :forward="forwardChat"/>
     <div ref="panel">
       <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
         <p class="text-sm">{{ guideName }} · {{ selectionSize }} campo(s) selecionado(s)</p>

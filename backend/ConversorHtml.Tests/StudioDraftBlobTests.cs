@@ -67,6 +67,22 @@ public class StudioDraftBlobTests
         StudioDraftService Service() => new(factory, new FormulasModelosService(factory), new InMemoryVoiceSessionStore(), Options.Create(new StudioDraftOptions {Enabled = true}));
         var workId = Guid.NewGuid().ToString();
         var created = await Service().Create(1, new(document.Nome), default, document, workId);
+        await StudioDraftSchema.MigrateAsync(factory, default);
+        var controller=new StudioAssistantController(Service(),factory,new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
+        void Login(string owner) => controller.ControllerContext=new Microsoft.AspNetCore.Mvc.ControllerContext {
+            HttpContext=new Microsoft.AspNetCore.Http.DefaultHttpContext {User=new System.Security.Claims.ClaimsPrincipal(
+                new System.Security.Claims.ClaimsIdentity([new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier,owner)]))}
+        };
+        Login("1");
+        var work=Guid.Parse(workId);
+        var entry=new StudioAssistantController.Archive(Guid.Empty,JsonSerializer.SerializeToElement(new[]{new {title="Revisão",messages=new[]{new {text=new string('ã',40000)}}}}));
+        Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(await controller.Save(work,entry,default));
+        Assert.IsType<Microsoft.AspNetCore.Mvc.ConflictObjectResult>(await controller.Save(work,entry,default));
+        var loaded=Assert.IsType<Microsoft.AspNetCore.Mvc.OkObjectResult>(await controller.Load(work,default));
+        Assert.Equal(entry.Threads.GetRawText(),Assert.IsType<StudioAssistantController.Archive>(loaded.Value).Threads.GetRawText());
+        Login("2");
+        await Assert.ThrowsAsync<StudioException>(()=>controller.Load(work,default));
+        await Assert.ThrowsAsync<StudioException>(()=>controller.Save(work,entry,default));
         var recovered = await Service().Get(workId, 1, default);
         Assert.Equal(StudioJsonImport.Export(document), StudioJsonImport.Export(recovered.Document));
         Assert.Equal(StudioJsonImport.Export(document), StudioJsonImport.Export(JsonSerializer.Deserialize<StudioDocument>((await Service().History(workId, 1, default)).Single().Document, StudioDocumentEditor.Json)!));

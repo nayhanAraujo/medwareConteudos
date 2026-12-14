@@ -99,6 +99,9 @@ public static class StudioDocumentEditor
                 if (setting != null) StudioNormalities.Resolve(setting, catalog.FirstOrDefault(v => v.CodVariavel == selected.CodVariavel)?.Referencias);
                 owner.Itens[owner.Itens.FindIndex(i=>i.Id==selectedId)] = selected with { Normality = setting, NormalidadeOverride = null };
                 break;
+            case "chatProperty":
+                EditImported(doc,Text("itemId"),Text("property"),Text("value"),catalog);
+                break;
             case "editItem":
                 itemId = Text("itemId"); source = doc.Secoes.FirstOrDefault(s => s.Itens.Any(i => i.Id == itemId)) ?? throw new StudioException(400, "Campo não encontrado.");
                 item = source.Itens.First(i => i.Id == itemId);
@@ -119,6 +122,51 @@ public static class StudioDocumentEditor
         var structural = Validate(doc, catalog).FirstOrDefault(e => e.Code is "duplicate" or "cycle");
         if (structural is not null) throw new StudioException(400, structural.Message);
         return doc;
+    }
+
+    private static void EditImported(StudioDocument doc,string itemId,string property,string value,IReadOnlyList<VariavelOpcao> catalog)
+    {
+        var item=doc.Secoes.SelectMany(s=>s.Itens).SingleOrDefault(i=>i.Id==itemId);
+        if(item?.Imported is null || doc.ImportedJson is null)
+            throw new StudioException(400,"Essa propriedade requer um trabalho JSON importado.");
+        var data=item.Imported.Properties;
+        if(StudioJsonImport.Text(data,"tipo")!="numero") throw new StudioException(400,"Escolha um campo numérico.");
+        switch(property)
+        {
+            case "medida" when System.Text.RegularExpressions.Regex.IsMatch(value,@"\A[\p{L}0-9²³µ%/·. ^-]{1,24}\z") && value.Trim().Length>0:
+                data[property]=value.Trim();
+                break;
+            case "casasDecimais" when int.TryParse(value,out var precision) && precision is >=0 and <= 8:
+                data[property]=precision;
+                break;
+            case "geraGrafico" when bool.TryParse(value,out var chart):
+                data[property]=chart;
+                var owner=doc.Secoes.Single(s=>s.Itens.Contains(item));
+                owner.Itens[owner.Itens.IndexOf(item)]=item with {ExibirGrafico=chart};
+                break;
+            case "referenciaFormula":
+                var parts=value.Split(' ');
+                if(parts.Length!=2 || parts.Any(token=>!System.Text.RegularExpressions.Regex.IsMatch(token,@"\AVR_[A-Z0-9_]+\z")))
+                    throw new StudioException(400,"Informe os dois códigos VR_ da fórmula.");
+                var graph=StudioDependencyGuard.Graph(doc,catalog);
+                var origin=graph.Single(n=>n.ItemId==itemId);
+                var destination=graph.SingleOrDefault(n=>string.Equals("VR_"+n.Token,parts[1],StringComparison.OrdinalIgnoreCase));
+                if(destination is null || destination.Preserved || destination.Key==origin.Key ||
+                    !doc.Secoes.SelectMany(s=>s.Itens).Any(i=>i.Id==destination.ItemId))
+                    throw new StudioException(400,"A variável de destino deve ser outra medida do modelo.");
+                var visited=new HashSet<string>();
+                bool Reaches(string key)=>key==origin.Key || visited.Add(key) && graph.Any(n=>n.Key==key && n.Dependencies.Any(Reaches));
+                if(Reaches(destination.Key)) throw new StudioException(400,"A substituição criaria uma dependência circular.");
+                var key=string.IsNullOrWhiteSpace(StudioJsonImport.Text(data,"funcao"))?"formula":"funcao";
+                var expression=StudioJsonImport.Text(data,key);
+                if(expression.Contains('"') || expression.Contains('\'') || expression.Contains("//") || expression.Contains("/*"))
+                    throw new StudioException(400,"Use o editor de fórmulas para expressões com literais ou comentários.");
+                var updated=System.Text.RegularExpressions.Regex.Replace(expression,@"\b"+parts[0]+@"\b",parts[1]);
+                if(updated==expression) throw new StudioException(400,"Referência de origem ausente na fórmula.");
+                data[key]=updated;
+                break;
+            default: throw new StudioException(400,"Propriedade ou valor inválido.");
+        }
     }
 
     private static void MoveItems(StudioDocument doc, StudioSection target, JsonElement payload)

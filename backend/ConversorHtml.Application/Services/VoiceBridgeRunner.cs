@@ -49,7 +49,7 @@ internal static class VoiceBridgeRunner
 
         var repoRoot = ResolveRepoRoot(bridgePath, cursor);
         var payloadPath = Path.Combine(Path.GetTempPath(), $"voice-payload-{Guid.NewGuid():N}.json");
-        var isolated = command == "mrd" ? Directory.CreateTempSubdirectory("studio-mrd-") : null;
+        var isolated = command is "mrd" or "chat" ? Directory.CreateTempSubdirectory("studio-mrd-") : null;
         var timeout = TimeSpan.FromSeconds(Math.Max(30, cursor.TimeoutSeconds));
 
         try
@@ -143,7 +143,7 @@ internal static class VoiceBridgeRunner
             if (process.ExitCode != 0)
             {
                 var detail = string.IsNullOrWhiteSpace(stderr.ToString()) ? stdout.ToString() : stderr.ToString();
-                if (command is "structure" or "mrd")
+                if (command is "structure" or "mrd" or "chat")
                 {
                     logger.LogError("Voice bridge estruturado falhou, exit {Exit}; conteúdo omitido.", process.ExitCode);
                     if (command == "mrd")

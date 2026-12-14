@@ -2,9 +2,111 @@
   <div class="ia-page">
     <DsPageHeader title="IA e Consumo" subtitle="Integrações, chamadas registradas e histórico de análises de Orçamentos." icon="cpu" standard :show-user-info="false" />
     <template v-if="auth.isAdmin">
-      <section class="ia-panel" aria-labelledby="inventory-heading">
+      <nav aria-label="Visões de IA" class="ia-presets views">
+        <DsButton v-for="(name,i) in ['Consumo','Integrações e testes','Análises de Orçamentos']" :key="name" variant="secondary" :aria-pressed="tab === i" @click="tab = i">{{ name }}</DsButton>
+      </nav>
+      <section v-show="tab === 0" class="ia-panel" aria-labelledby="calls-heading" :aria-busy="callsLoading">
+        <div class="ia-heading"><h2 id="calls-heading">Chamadas registradas</h2><span class="ia-note">Datas inclusivas em Brasília</span></div>
+        <form class="ia-filters" @submit.prevent="loadCalls">
+          <div class="ia-presets">
+            <DsButton v-for="days in [7,30,90]" :key="days" type="button" variant="secondary" size="sm" :aria-pressed="callFilters.from === iaRange(days).from && callFilters.to === iaRange(days).to" @click="Object.assign(callFilters, iaRange(days))">{{ days }} dias</DsButton>
+          </div>
+          <DsInput id="ia-calls-from" v-model="callFilters.from" label="De" type="date" required />
+          <DsInput id="ia-calls-to" v-model="callFilters.to" label="Até" type="date" required />
+          <DsSelect id="ia-calls-module" v-model="callFilters.module" label="Módulo"><option value="">Todos</option><option v-for="value in ['orcamentos', 'studio', 'pesquisas']" :key="value" :value="value">{{ label(value) }}</option></DsSelect>
+          <DsSelect id="ia-calls-provider" v-model="callFilters.provider" label="Provedor"><option value="">Todos</option><option v-for="value in ['cursor', 'xai', 'openai', 'azure_openai', 'navegador', 'mock']" :key="value" :value="value">{{ label(value) }}</option></DsSelect>
+          <div class="ia-presets">
+            <DsButton type="button" variant="secondary" icon="sliders" :aria-expanded="advanced" aria-controls="ia-extra" @click="advanced = !advanced">Mais filtros{{ extraCount ? ' (' + extraCount + ')' : '' }}</DsButton>
+            <DsButton type="submit" icon="funnel" :loading="callsLoading">Aplicar</DsButton>
+            <DsButton type="button" variant="secondary" :disabled="callsLoading" @click="clearCalls">Limpar</DsButton>
+          </div>
+          <div v-show="advanced" id="ia-extra">
+          <DsInput id="ia-calls-model" v-model="callFilters.model" label="Modelo solicitado ou retornado" placeholder="Todos os modelos" />
+          <DsInput id="ia-calls-operation" v-model="callFilters.operation" label="Operação" placeholder="Todas as operações" />
+          <DsSelect id="ia-calls-tests" v-model="callFilters.tests" label="Tipo de uso"><option value="exclude">Uso dos módulos (excluir testes de conexão)</option><option value="include">Uso dos módulos e testes de conexão</option><option value="only">Somente testes de conexão</option></DsSelect>
+          </div>
+        </form>
+        <DsAlert v-if="callsError" variant="error">{{ callsError }}</DsAlert>
+        <p v-if="callsLoading" role="status">Consultando chamadas...</p>
+        <template v-else-if="calls && !callsError">
+          <p class="ia-note">Consulta: {{ dateOnly(calls.period.from) }} a {{ dateOnly(calls.period.to) }} · {{ callDescription }} · Atualizado em {{ dateTime(calls.queriedAtUtc) }}</p>
+          <DsAlert v-if="calls.sourceStatus !== 'disponivel'" :variant="calls.sourceStatus === 'erro' ? 'error' : 'info'">{{ calls.message || 'Registro de chamadas não disponível.' }}</DsAlert>
+          <DsAlert v-if="calls.recording.status !== 'disponivel' || calls.recording.pending || calls.recording.quarantined || calls.recording.detectedGaps" variant="warning">Cobertura de registro pode estar incompleta. Pendentes: {{ number(calls.recording.pending) }} · Em quarentena: {{ number(calls.recording.quarantined) }} · Lacunas detectadas: {{ number(calls.recording.detectedGaps) }}{{ calls.recording.gapCountComplete ? '' : ' (contagem parcial)' }}.</DsAlert>
+          <template v-if="calls.sourceStatus === 'disponivel' && calls.summary">
+            <div class="ia-stats ia-call-stats">
+              <article><span>Tentativas registradas</span><strong>{{ number(calls.summary.attempts) }}</strong>
+                <small>{{ number(calls.summary.succeeded) }} com sucesso · {{ number(calls.summary.cancelled) }} canceladas</small>
+              </article>
+              <article><span>Taxa de falhas</span><strong>{{ failureRate }}</strong>
+                <small>{{ number(calls.summary.failed) }} falhas em {{ number(calls.summary.attempts) }} tentativas</small>
+              </article>
+              <article><span>Tokens totais</span><strong>{{ iaMetricText(calls.summary.totalTokens) }}</strong>
+                <small>{{ coverage(calls.summary.totalTokens.samples, calls.summary.attempts) }}</small>
+              </article>
+              <article><span>Custo informado</span>
+                <strong v-if="!calls.summary.costs.length">Não informado pelo provedor</strong>
+                <div v-for="cost in calls.summary.costs" :key="cost.currency">
+                  <strong>{{ iaCostText(cost) }}</strong><small>{{ coverage(cost.samples, calls.summary.attempts) }}</small>
+                </div>
+              </article>
+            </div>
+            <p v-if="!calls.summary.attempts" class="ia-empty" role="status">Nenhuma chamada registrada para esses filtros.</p>
+            <template v-else>
+              <details>
+                <summary>Detalhamento de tokens</summary>
+                <p>Valores informados pelo provedor. As categorias podem se sobrepor. Dados ausentes não entram nos totais de tokens e custos.</p>
+                <div v-for="metric in tokenMetrics" :key="metric.key" class="metric">
+                  <span>{{ metric.label }}</span><b>{{ iaMetricText(calls.summary[metric.key]) }}</b>
+                  <small>Cobertura: {{ number(calls.summary[metric.key].samples) }} de {{ number(calls.summary.attempts) }}</small>
+                </div>
+              </details>
+              <div class="ia-heading">
+                <h3>Tentativas por dia</h3>
+                <DsButton variant="secondary" size="sm" @click="dailyTable = !dailyTable">{{ dailyTable ? 'Ver gráfico' : 'Ver tabela' }}</DsButton>
+              </div>
+              <div v-if="dailyTable" class="ia-scroll ia-trend" tabindex="0" role="region" aria-label="Dados diários">
+                <table><thead><tr><th>Dia</th><th>Sucesso</th><th>Falhas</th><th>Canceladas</th><th>Total</th></tr></thead>
+                  <tbody><tr v-for="d in daily" :key="d.name"><th scope="row">{{ dateOnly(d.name) }}</th><td>{{ number(d.succeeded) }}</td><td>{{ number(d.failed) }}</td><td>{{ number(d.cancelled) }}</td><td>{{ number(d.attempts) }}</td></tr></tbody>
+                </table>
+              </div>
+              <template v-else>
+                <div class="legend"><span>Sucesso</span><span>Falhas</span><span>Canceladas</span></div>
+                <div class="ia-trend" tabindex="0" role="region" aria-label="Dias com registros">
+                  <div v-for="d in daily" :key="d.name" class="ia-day" :title="dayText(d)">
+                    <time>{{ dateOnly(d.name) }}</time>
+                    <div class="bars" role="img" :aria-label="dayText(d)">
+                      <i v-for="(count,i) in [d.succeeded,d.failed,d.cancelled]" :key="i" :style="{width: count / peak * 100 + '%'}" />
+                    </div>
+                    <span>{{ number(d.attempts) }}</span>
+                  </div>
+                </div>
+              </template>
+              <p class="ia-note">Duração média de {{ duration(calls.summary.averageDurationSeconds) }} · {{ number(calls.summary.durationSamples) }} amostras</p>
+              <div class="ia-heading">
+                <h3>Comparação</h3>
+                <DsSelect id="ia-dimension" v-model="dimension" label="Agrupar por">
+                  <option value="module">Módulo</option><option value="provider">Provedor</option><option value="model">Modelo</option>
+                </DsSelect>
+              </div>
+              <div class="ia-scroll" tabindex="0" role="region" aria-label="Comparação de consumo">
+                <table><thead><tr><th>{{ dimension === 'model' ? 'Modelo' : dimension === 'module' ? 'Módulo' : 'Provedor' }}</th><th>Tentativas</th><th>Falhas</th><th>Tokens totais</th><th>Custo informado</th></tr></thead>
+                  <tbody><tr v-for="(row,index) in comparison" :key="index">
+                    <th scope="row"><template v-if="dimension === 'model'">Solicitado: {{ row.requested || 'Não informado' }}<small>Retornado: {{ row.name || 'Não informado' }}</small></template><template v-else>{{ label(row.name) }}</template></th>
+                    <td>{{ number(row.attempts) }}</td><td>{{ number(row.failed) }}</td>
+                    <td>{{ iaMetricText(row.tokens) }}<small>{{ coverage(row.tokens.samples,row.attempts) }}</small></td>
+                    <td><span v-if="!row.costs.size">Não informado pelo provedor</span>
+                      <div v-for="cost in Array.from(row.costs.values())" :key="cost.currency">{{ iaCostText(cost) }}<small>{{ coverage(cost.samples,row.attempts) }}</small></div>
+                    </td>
+                  </tr></tbody>
+                </table>
+              </div>
+            </template>
+          </template>
+        </template>
+      </section>
+      <section v-show="tab === 1" class="ia-panel" aria-labelledby="inventory-heading">
         <div class="ia-heading"><h2 id="inventory-heading">Provedores e modelos</h2><DsButton size="sm" variant="secondary" icon="arrow-clockwise" aria-label="Atualizar inventário" :disabled="inventoryLoading" @click="loadInventory">Atualizar inventário</DsButton></div>
-        <p>Configuração local da API. As verificações são manuais, limitadas ao catálogo autenticado e não enviam prompts pagos nem comprovam geração, transcrição ou voz em tempo real.</p>
+        <details><summary>O que o teste verifica?</summary><p>Configuração local da API. As verificações são manuais, limitadas ao catálogo autenticado e não enviam prompts pagos nem comprovam geração, transcrição ou voz em tempo real.</p></details>
         <DsAlert v-if="inventoryError" variant="error">{{ inventoryError }}</DsAlert>
         <p v-if="inventoryLoading" role="status">Carregando integrações...</p>
         <div v-else-if="!inventoryError" class="ia-inventory">
@@ -12,14 +114,12 @@
             <div class="ia-heading"><h3>{{ item.purpose }}</h3><DsBadge :variant="item.status === 'configurado' ? 'success' : 'neutral'">{{ label(item.status) }}</DsBadge></div>
             <p>{{ label(item.module) }} · {{ label(item.provider) }}</p>
             <dl><dt>{{ item.provider === 'azure_openai' ? 'Deployment' : 'Modelo' }}</dt><dd>{{ item.model || 'Não informado' }}</dd></dl>
-            <p class="ia-note">{{ item.note }}</p>
             <DsButton size="sm" variant="secondary" icon="plug" :aria-label="`Testar conexão: ${item.purpose}`" :disabled="!item.canTest || !!activeTest" :loading="activeTest === item.id" :aria-busy="activeTest === item.id" @click="testIntegration(item)">{{ activeTest === item.id ? 'Verificando...' : 'Testar conexão' }}</DsButton>
-            <p class="ia-note mt-2">{{ item.testNote || (item.canTest ? 'Verificação de metadados, sem geração de conteúdo.' : 'Teste indisponível para esta integração.') }}</p>
+            <details><summary>Sobre a integração</summary><p>{{ item.note }}</p><p class="ia-note">{{ item.testNote || (item.canTest ? 'Verificação de metadados, sem geração de conteúdo.' : 'Teste indisponível para esta integração.') }}</p></details>
             <div v-if="testResults[item.id]" class="ia-test-result" role="status" aria-live="polite">
               <strong>{{ iaTestLabels[testResults[item.id]!.status] }}</strong>
               <p>{{ testResults[item.id]!.message }}</p>
               <p class="ia-note">Escopo: {{ testResults[item.id]!.scope === 'catalogo_autenticado' ? 'Catálogo autenticado' : 'Verificação limitada' }} · {{ dateTime(testResults[item.id]!.checkedAtUtc) }} · {{ testResults[item.id]!.durationMs === null ? 'Duração não informada' : `${number(testResults[item.id]!.durationMs!)} ms` }}</p>
-              <p class="ia-note">Resultado limitado ao catálogo; não comprova geração, transcrição, voz em tempo real nem saldo disponível.</p>
               <DsAlert v-if="testResults[item.id]!.recordingStatus && !['persisted', 'spooled'].includes(testResults[item.id]!.recordingStatus!)" variant="warning">Não foi possível assegurar o registro deste teste no consumo.</DsAlert>
               <p v-else-if="testResults[item.id]!.recordingStatus === 'spooled'" class="ia-note">Registro do teste aguardando persistência.</p>
             </div>
@@ -28,43 +128,7 @@
           </article>
         </div>
       </section>
-      <section class="ia-panel" aria-labelledby="calls-heading" :aria-busy="callsLoading">
-        <div class="ia-heading"><h2 id="calls-heading">Chamadas registradas</h2><span class="ia-note">Datas inclusivas em Brasília</span></div>
-        <p>Tentativas registradas por integração. Esta fonte é independente das análises de Orçamentos abaixo: os totais nunca são somados. Tokens e custos são somente valores informados pelo provedor, sem estimativas.</p>
-        <form class="ia-filters" @submit.prevent="loadCalls">
-          <DsInput id="ia-calls-from" v-model="callFilters.from" label="Chamadas de (inclusive)" type="date" required />
-          <DsInput id="ia-calls-to" v-model="callFilters.to" label="Chamadas até (inclusive)" type="date" required />
-          <DsSelect id="ia-calls-module" v-model="callFilters.module" label="Módulo das chamadas"><option value="">Todos</option><option v-for="value in ['orcamentos', 'studio', 'pesquisas']" :key="value" :value="value">{{ label(value) }}</option></DsSelect>
-          <DsSelect id="ia-calls-provider" v-model="callFilters.provider" label="Provedor das chamadas"><option value="">Todos</option><option v-for="value in ['cursor', 'xai', 'openai', 'azure_openai', 'navegador', 'mock']" :key="value" :value="value">{{ label(value) }}</option></DsSelect>
-          <DsInput id="ia-calls-model" v-model="callFilters.model" label="Modelo solicitado ou retornado" placeholder="Todos os modelos" />
-          <DsInput id="ia-calls-operation" v-model="callFilters.operation" label="Operação" placeholder="Todas as operações" />
-          <DsSelect id="ia-calls-tests" v-model="callFilters.tests" label="Tipo de uso"><option value="exclude">Uso dos módulos (excluir testes de conexão)</option><option value="include">Uso dos módulos e testes de conexão</option><option value="only">Somente testes de conexão</option></DsSelect>
-          <div class="ia-filter-actions"><DsButton type="submit" icon="funnel" aria-label="Consultar chamadas" :loading="callsLoading">Consultar chamadas</DsButton></div>
-        </form>
-        <DsAlert v-if="callsError" variant="error">{{ callsError }}</DsAlert>
-        <p v-if="callsLoading" role="status">Consultando chamadas...</p>
-        <template v-else-if="calls && !callsError">
-          <p class="ia-note">Consulta: {{ dateOnly(calls.period.from) }} a {{ dateOnly(calls.period.to) }} · {{ callDescription }} · Atualizado em {{ dateTime(calls.queriedAtUtc) }}</p>
-          <DsAlert v-if="calls.sourceStatus !== 'disponivel'" :variant="calls.sourceStatus === 'erro' ? 'error' : 'info'">{{ calls.message || 'Registro de chamadas não disponível.' }}</DsAlert>
-          <template v-else-if="calls.summary">
-            <div class="ia-stats ia-call-stats">
-              <article><span>Tentativas registradas</span><strong>{{ number(calls.summary.attempts) }}</strong><small>Sucesso: {{ number(calls.summary.succeeded) }} · Falha: {{ number(calls.summary.failed) }} · Canceladas: {{ number(calls.summary.cancelled) }}</small></article>
-              <article><span>Duração média das chamadas</span><strong>{{ duration(calls.summary.averageDurationSeconds) }}</strong><small>Amostra: {{ number(calls.summary.durationSamples) }} de {{ number(calls.summary.attempts) }}</small></article>
-              <article v-for="metric in tokenMetrics" :key="metric.key"><span>{{ metric.label }}</span><strong>{{ iaMetricText(calls.summary[metric.key]) }}</strong><small>Cobertura: {{ number(calls.summary[metric.key].samples) }} de {{ number(calls.summary.attempts) }} tentativas</small></article>
-              <article><span>Custo real informado pelo provedor</span><strong v-if="!calls.summary.costs.length">Não informado pelo provedor</strong><div v-for="cost in calls.summary.costs" :key="cost.currency"><strong>{{ iaCostText(cost) }}</strong><small>Cobertura: {{ number(cost.samples) }} de {{ number(calls.summary.attempts) }} tentativas</small></div></article>
-            </div>
-            <p class="ia-note">Cobertura parcial não representa o consumo total. Valores ausentes não são zero. Moedas permanecem separadas, sem conversão.</p>
-            <p v-if="!calls.summary.attempts" class="ia-empty" role="status">Nenhuma chamada registrada para esses filtros.</p>
-            <div v-else class="ia-scroll" tabindex="0" role="region" aria-label="Chamadas por módulo, provedor, modelo, operação e dia">
-              <table><caption class="sr-only">Agregados de chamadas, sem dados de execuções individuais</caption><thead><tr><th scope="col">Módulo / provedor</th><th scope="col">Modelo / operação</th><th scope="col">Dia / tipo de uso</th><th scope="col">Tentativas</th><th scope="col">Tokens totais / cobertura</th><th scope="col">Custos reais / cobertura</th></tr></thead>
-                <tbody><tr v-for="(group, index) in calls.groups" :key="index"><th scope="row">{{ label(group.module) }}<small>{{ label(group.provider) }}</small></th><td>Solicitado: {{ group.requestedModel || 'Não informado' }}<small>Retornado: {{ group.model || 'Não informado' }}</small><small>{{ group.operation }}</small></td><td>{{ dateOnly(group.day) }}<small>{{ group.isTest ? 'Teste de conexão' : 'Uso do módulo' }}</small></td><td>{{ number(group.totals.attempts) }}<small>Sucesso: {{ number(group.totals.succeeded) }} · Falha: {{ number(group.totals.failed) }} · Canceladas: {{ number(group.totals.cancelled) }}</small></td><td>{{ iaMetricText(group.totals.totalTokens) }}<small>Amostra: {{ number(group.totals.totalTokens.samples) }} de {{ number(group.totals.attempts) }}</small></td><td><span v-if="!group.totals.costs.length">Não informado pelo provedor</span><div v-for="cost in group.totals.costs" :key="cost.currency">{{ iaCostText(cost) }}<small>Amostra: {{ number(cost.samples) }} de {{ number(group.totals.attempts) }}</small></div></td></tr></tbody>
-              </table>
-            </div>
-          </template>
-          <DsAlert v-if="calls.recording.status !== 'disponivel' || calls.recording.pending || calls.recording.quarantined || calls.recording.detectedGaps" variant="warning">Cobertura de registro pode estar incompleta. Pendentes: {{ number(calls.recording.pending) }} · Em quarentena: {{ number(calls.recording.quarantined) }} · Lacunas detectadas: {{ number(calls.recording.detectedGaps) }}{{ calls.recording.gapCountComplete ? '' : ' (contagem parcial)' }}.</DsAlert>
-        </template>
-      </section>
-      <section class="ia-panel" aria-labelledby="usage-heading" :aria-busy="loading">
+      <section v-show="tab === 2" class="ia-panel" aria-labelledby="usage-heading" :aria-busy="loading">
         <div class="ia-heading"><h2 id="usage-heading">Análises de Orçamentos</h2><span class="ia-note">Fuso: Brasília (America/Sao_Paulo)</span></div>
         <p>Somente análises persistidas de Orçamentos. Os totais representam registros de análise, não requisições faturadas. Demais módulos: Histórico não disponível.</p>
         <form class="ia-filters" @submit.prevent="loadUsage">
@@ -107,20 +171,42 @@
           </template>
         </template>
       </section>
-      <p class="ia-note">O histórico de análises de Orçamentos não registra tokens ou custos. As chamadas mostram apenas metadados agregados informados pelo provedor, sem execuções individuais.</p>
+      <p v-show="tab === 2" class="ia-note">O histórico de análises de Orçamentos não registra tokens ou custos. As chamadas mostram apenas metadados agregados informados pelo provedor, sem execuções individuais.</p>
     </template>
     <DsAlert v-else variant="error">Disponível apenas para administradores.</DsAlert>
   </div>
 </template>
 
 <script setup lang="ts">
-import { iaRange, iaFilterQuery, iaLabels, iaTestLabels, iaTestOutcome, iaCallFilterQuery, iaMetricText, iaCostText, type IaCallFilters, type IaCallReport, type IaIntegrationTest, type IaIntegration, type IaUsage, type IaFilters } from '~/utils/iaConsumo'
+import { iaCompare, iaRange, iaFilterQuery, iaLabels, iaTestLabels, iaTestOutcome, iaCallFilterQuery, iaMetricText, iaCostText, type IaCallFilters, type IaCallReport, type IaIntegrationTest, type IaIntegration, type IaUsage, type IaFilters } from '~/utils/iaConsumo'
 definePageMeta({ layout: 'default', middleware: 'admin', compactWorkspace: true, themedContent: true })
 useHead({ title: 'IA e Consumo' })
 const auth = useAuthStore(), api = useApi()
 const inventory = ref<IaIntegration[]>([]), inventoryError = ref(''), inventoryLoading = ref(false)
 const calls = ref<IaCallReport | null>(null), callsError = ref(''), callsLoading = ref(false)
 const callFilters = reactive<IaCallFilters>({ ...iaRange(), module: '', provider: '', model: '', operation: '', tests: 'exclude' })
+const tab = ref(0)
+const advanced = ref(false)
+const dailyTable = ref(false)
+const dimension = ref<'module' | 'provider' | 'model'>('module')
+const extraCount = computed(() => [callFilters.model.trim(), callFilters.operation.trim(), callFilters.tests !== 'exclude'].filter(Boolean).length)
+const comparison = computed(() => iaCompare(calls.value?.groups ?? [], dimension.value))
+const daily = computed(() => iaCompare(calls.value?.groups ?? [], 'day'))
+const peak = computed(() => Math.max(1, ...daily.value.map(d => d.attempts)))
+const dayText = (d: ReturnType<typeof iaCompare>[number]) =>
+  `${d.succeeded} com sucesso, ${d.failed} falhas, ${d.cancelled} canceladas`
+const failureRate = computed(() => {
+  const t = calls.value?.summary
+  return t?.attempts ? (t.failed / t.attempts).toLocaleString('pt-BR', { style: 'percent', maximumFractionDigits: 2 }) : 'Sem dados'
+})
+function coverage(samples: number, total: number) {
+  return `Informado em ${number(samples)} de ${number(total)} chamadas`
+}
+function clearCalls() {
+  Object.assign(callFilters, iaRange(), { module: '', provider: '', model: '', operation: '', tests: 'exclude' })
+  advanced.value = false
+  loadCalls()
+}
 const appliedCalls = ref<IaCallFilters>({ ...callFilters })
 const testFilterLabels = { exclude: 'Uso dos módulos (excluir testes de conexão)', include: 'Uso dos módulos e testes de conexão', only: 'Somente testes de conexão' }
 const callDescription = computed(() => [appliedCalls.value.module ? label(appliedCalls.value.module) : 'Todos os módulos', appliedCalls.value.provider ? label(appliedCalls.value.provider) : 'Todos os provedores', appliedCalls.value.model || 'Todos os modelos', appliedCalls.value.operation || 'Todas as operações', testFilterLabels[appliedCalls.value.tests]].join(' · '))
@@ -216,4 +302,24 @@ p { font-size: .875rem; margin-bottom: 12px; } .ia-note, .ia-history, dt, .ia-st
 :is(.ia-scroll, .ia-trend):focus-visible { outline: 2px solid var(--color-ds-primary); outline-offset: 2px; }
 @media(min-width:640px) { .ia-inventory, .ia-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ia-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media(min-width:1200px) { .ia-panel { padding: 24px; } .ia-inventory { grid-template-columns: repeat(3, minmax(0, 1fr)); } .ia-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); } .ia-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+.views { margin-bottom: 16px; }
+.ia-page :deep(button[aria-pressed=true]) { border-color: var(--color-ds-primary); box-shadow: inset 0 -3px var(--color-ds-primary); }
+#ia-extra { display:grid; grid-column:1/-1; grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:12px; }
+details { border-block-start:1px solid var(--color-ds-border); margin:12px 0; }
+summary { cursor:pointer; padding:12px 0; font-size:.875rem; font-weight:600; }
+summary:focus-visible { outline:2px solid var(--color-ds-primary); }
+.metric,.legend { display:flex; align-items:center; flex-wrap:wrap; gap:6px 16px; font-size:.8125rem; padding:6px 0; }
+.metric { justify-content:space-between; }
+.metric span { flex:1 1 180px; }
+.bars { display:flex; height:14px; border-radius:3px; overflow:hidden; }
+.legend span::before { content:''; display:inline-block; width:10px; height:10px; margin-right:6px; border-radius:2px; }
+.bars i,.legend span::before { background:var(--color-ds-primary); }
+.bars i:nth-child(2),.legend span:nth-child(2)::before { background:var(--color-ds-danger,#dc4848); }
+.bars i:last-child,.legend span:last-child::before { background:var(--color-ds-text-secondary); }
+.ia-note { overflow-wrap:anywhere; }
+.ia-page { font-variant-numeric:tabular-nums; }
+.ia-call-stats article { background:var(--color-ds-page); min-width:0; }
+@media(min-width:1200px) { [aria-labelledby=calls-heading] .ia-filters { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+@media(max-width:639px) { .views :deep(button) { flex:1 1 100%; } .ia-filters { grid-template-columns:minmax(0,1fr); } }
 </style>

@@ -184,6 +184,8 @@ public sealed class StudioDraftService(IFirebirdConnectionFactory db, FormulasMo
         var row = await Owned(c, tx, id, owner, ct, true);
         if (row.Revision != revision) throw new StudioException(409, "Revisão mudou. Refaça a confirmação de exclusão.");
         await c.ExecuteAsync(Q("DELETE FROM STUDIOPUBLICACAO WHERE CODRASCUNHO=@id AND ESTADO='pendente'", new { id }, tx, ct));
+        if(await c.ExecuteScalarAsync<int>(Q("SELECT COUNT(*) FROM RDB$RELATIONS WHERE RDB$RELATION_NAME='STUDIOCONVERSA'",new {},tx,ct))>0)
+            await c.ExecuteAsync(Q("DELETE FROM STUDIOCONVERSA WHERE CODRASCUNHO=@id",new {id},tx,ct));
         await c.ExecuteAsync(Q("DELETE FROM STUDIOREVISAO WHERE CODRASCUNHO=@id", new { id }, tx, ct));
         await c.ExecuteAsync(Q("DELETE FROM STUDIORASCUNHO WHERE CODRASCUNHO=@id AND CODUSUARIO=@owner", new { id, owner }, tx, ct));
         tx.Commit();

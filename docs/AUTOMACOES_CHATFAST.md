@@ -16,7 +16,7 @@ Implementa persistência das respostas dos gestores e relatórios estruturados n
 ## Entrega e limites operacionais
 
 - Público, sem login: `/automacoes/chatfast/diario` e `/automacoes/chatfast/semanal`.
-- Privado: `/automacoes` → `/automacoes/chatfast/gestao`, apenas administradores ativos. Token antigo de administrador desativado/rebaixado é recusado.
+- Navegação privada: **Biblioteca → Configurações → Automações**, sem item próprio na sidebar. O cartão é exclusivo de administradores e mantém o destino `/automacoes` → `/automacoes/chatfast/gestao`, apenas administradores ativos. Token antigo de administrador desativado/rebaixado é recusado.
 - Nenhuma página incorpora HTML/JavaScript gerado pelo bot. O HTML vem de componentes Vue; o produtor envia JSON versionado.
 - Público contém exclusivamente tipo/período, instante de geração, métricas globais e indicação de desatualização. Não possui filtros de gestor/equipe/cliente, nomes, observações, IDs de conversas ou links de atendimento. `details` é privado e nunca compõe o DTO público.
 - Indicador desconhecido é `null`, exibido como `—`, nunca convertido para zero.

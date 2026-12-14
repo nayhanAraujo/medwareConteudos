@@ -2,6 +2,8 @@
 import { computed, inject, nextTick, ref, shallowRef, watch, onBeforeUnmount } from 'vue'
 import { printExamples } from '../../utils/mrdHelp'
 import { namedMeasureEdit, relativeMeasure } from '../../utils/mrdRelative'
+import type { LinkedMove } from '../../utils/studioConversation'
+import StudioChat from './StudioChat.vue'
 import Btn from './DsButton.vue'
 import { useSpeechRecognition } from '../../composables/useSpeechRecognition'
 import type { MrdSource, MrdDocument } from '../../utils/mrdTypes'
@@ -9,9 +11,12 @@ import { fold, marker, proposePrint, unknownMrd } from '../../utils/mrdActions'
 import { printContext, reviewPrint, type Proposal } from '../../utils/mrdProposal'
 
 const props=defineProps<{visible?:boolean;source:MrdSource;doc:MrdDocument;pageIndex:number;index:number;row:number;col:number}>()
-const emit=defineEmits<{apply:[doc:MrdDocument];measures:[]}>()
+const emit=defineEmits<{apply:[doc:MrdDocument,linked?:LinkedMove];measures:[]}>()
+const linkMove=inject<((text:string,revision:number)=>LinkedMove)|null>('studioLinkedMove',null)
+let linked:LinkedMove|undefined
 const request=inject<(input:unknown)=>Promise<Proposal>>('mrdProposal')
 const { isSupported,isListening,transcript,start,stop,reset,error:speechError }=useSpeechRecognition()
+let lastSubmitted:string|undefined
 const instruction=ref('')
 const pending=ref(false)
 const feedback=ref('')
@@ -25,6 +30,7 @@ let beforeVoice=''
 let accepting=false
 
 function clear() {
+  linked=undefined
   revision++
   pending.value=false
   feedback.value=''
@@ -111,19 +117,28 @@ function useExample(prompt:string) {
   helpOpen.value=false
   nextTick(()=>promptInput.value?.focus())
 }
-async function generate(audit=false,binding='') {
+async function generate(audit=false,binding='',submitted?:string) {
   if(pending.value||isListening.value) return
   accepting=false
   clear()
   const id=revision
-  const text=audit?'Revise os vínculos do impresso. Sugira apenas equivalências comprovadas pelo catálogo. Para ambiguidades, apresente alternativas.':instruction.value.trim()
+  const text=audit?'Revise os vínculos do impresso. Sugira apenas equivalências comprovadas pelo catálogo. Para ambiguidades, apresente alternativas.':(submitted ?? instruction.value).trim()
   if(!text) return
+  lastSubmitted=submitted
   pending.value=true
   try {
     const {doc,source,pageIndex}=props
-    const named=!audit && namedMeasureEdit(text,doc,source,selection.value)
+    const combined=/\s+no modelo e na impress[aã]o[.!]?$/i.test(text)
+    const operation=combined?text.replace(/\s+no modelo e na impress[aã]o[.!]?$/i,''):text
+    if(combined){
+      if(!linkMove || typeof source.revision!=='number') throw Error('Abra a impressão pelo trabalho salvo para mover nos dois documentos.')
+      linked=linkMove(operation,source.revision)
+    }
+    const named=!audit && namedMeasureEdit(operation,doc,source,selection.value)
+    if(combined && !named) throw Error('Use “Mova X abaixo de Y no modelo e na impressão”.')
     if(named) {
       review.value=reviewPrint(doc,source,named)
+      if(linked) review.value.changes.unshift(linked.summary)
       feedback.value=named.summary
       return
     }
@@ -158,9 +173,51 @@ async function generate(audit=false,binding='') {
     if(id===revision) pending.value=false
   }
 }
+let offerColumn=false
+async function forwardChat(text:string){
+  const add=/^adicionar coluna de normalidade[.!?]?$/i.test(text) ||
+    offerColumn && /^sim[.!?]?$/i.test(text)
+  if(offerColumn && /^(não|nao|cancelar)[.!?]?$/i.test(text)){
+    offerColumn=false
+    return 'Tudo bem. A tabela foi preservada.'
+  }
+  offerColumn=false
+  if(add || /normalidades?|valores? de refer[eê]ncia/i.test(text)){
+    const table=selected.value
+    const cells=table?.cells
+    if(cells?.some(row=>row.some(cell=>/^(normalidades?|(?:valores? de )?refer[eê]ncia)$/i.test(cell.trim()) ||
+      /^\(?\s*\d+(?:[,.]\d+)?\s*(?:[-–]|a)\s*\d+(?:[,.]\d+)?\s*[\p{L}%²³/ ]*\)?$/iu.test(cell.trim())))){
+      return 'A tabela selecionada já exibe valores de referência. Para mudar a normalidade do laudo, edite o modelo de laudo. Para mudar somente o valor impresso, selecione a célula e edite em Propriedades.'
+    }
+    if(props.source.target==='flex' && (!table || table.raw))
+      return 'A estrutura da tabela Flex importada é protegida. Use uma tabela editável para adicionar a coluna.'
+    if(!add){
+      offerColumn=true
+      return (cells?'A tabela selecionada ainda não tem uma coluna de normalidades.':'Ainda preciso saber qual tabela você quer usar.')+
+        ' Gostaria de adicionar uma coluna para exibir normalidades? Selecione a tabela e diga “Adicionar coluna de normalidade”.'
+    }
+    if(!cells?.[0]?.length){offerColumn=true;return 'Selecione a tabela do impresso antes de adicionar a coluna.'}
+    clear()
+    const {page,index}=selection.value
+    const col=cells[0].length
+    try{
+      review.value=reviewPrint(props.doc,props.source,{summary:'Adicionar coluna de normalidades',operations:[
+        {action:'after',axis:'col',page,index,col:col-1},
+        {action:'set',page,index,row:0,col,value:'Normalidade'}
+      ]})
+      return 'Confira a proposta para adicionar a coluna “Normalidade”. As células de valores ficarão vazias.'
+    }catch(error){
+      return error instanceof Error?error.message:'Não foi possível inserir a coluna.'
+    }
+  }
+  if(/(?:alterar|mudar|renomear|trocar).*(?:nome|r[oó]tulo)/i.test(text) && !/\bpara\b/i.test(text))
+    return 'Posso alterar o rótulo exibido no impresso. Selecione a célula e informe o novo texto, por exemplo “Altere o texto desta célula para Novo nome”.'
+  await generate(false,'',text)
+  return [feedback.value,...(review.value?.changes || []),review.value?'Confira as alterações e confirme a proposta.':''].filter(Boolean).join('\n') || 'Confira as opções no editor.'
+}
 function apply() {
   if(!review.value) return
-  emit('apply',review.value.next)
+  emit('apply',review.value.next,linked)
   clear()
 }
 </script>
@@ -169,6 +226,7 @@ function apply() {
     <div class="composer">
     <h2><i class="bi bi-stars" aria-hidden="true"/> Assistente de Impressão</h2>
     <p>Edite, otimize e gere conteúdo para o modelo.</p>
+    <StudioChat keep-open v-show="visible" :visible="visible" title="Impressão" :revision="0" :fields="[]" :disabled="pending || isListening" :review-ready="!!review" :confirm-review="apply" :decline-review="clear" :forward="forwardChat"/>
     <div class="help-trigger" ref="helpTrigger">
       <Btn variant="secondary" icon="bi-question-circle" :aria-expanded="helpOpen" aria-controls="mrd-command-help" @click="toggleHelp">O que posso fazer?</Btn>
     </div>
@@ -206,7 +264,7 @@ function apply() {
       <p v-if="pending">Analisando o impresso…</p>
       <p v-else-if="feedback">{{ feedback }}</p>
     </div>
-    <select v-if="bindings.length" class="w-full rounded border border-ds-divider bg-ds-surface p-2" aria-label="Vincular medida" @change="generate(false,($event.target as HTMLSelectElement).value)">
+    <select v-if="bindings.length" class="w-full rounded border border-ds-divider bg-ds-surface p-2" aria-label="Vincular medida" @change="generate(false,($event.target as HTMLSelectElement).value,lastSubmitted)">
       <option disabled selected value="">Selecione a variável</option>
       <option v-for="field in bindings" :key="field.name" :value="field.name">{{ field.label }} · {{ field.name }} {{ field.unit }}</option>
     </select>

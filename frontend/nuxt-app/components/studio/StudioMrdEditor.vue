@@ -4,6 +4,7 @@ import { onBeforeRouteLeave } from 'vue-router'
 import { useStudioSwal } from '../../composables/useStudioSwal'
 import { editGrid, fitBelow } from '../../utils/mrdLayout'
 import { printableCatalog } from '../../utils/mrdRelative'
+import type { LinkedMove } from '../../utils/studioConversation'
 import MrdAssistant from './MrdAssistant.vue'
 import { elementStyle, cellStyle, gridWidths, gridHeights, changeGrid } from '../../utils/mrdGrid'
 import Btn from './DsButton.vue'
@@ -168,7 +169,8 @@ function appearance(e:MrdElement) {
     gridTemplateColumns:tracks(gridWidths(e)),gridTemplateRows:tracks(gridHeights(e))}
 }
 
-type Snapshot = {doc:MrdDocument;page:number;sheet:number;index:number;row:number;col:number}
+const syncingPrint=ref(false)
+type Snapshot = {linked?:LinkedMove;doc:MrdDocument;page:number;sheet:number;index:number;row:number;col:number}
 const past = shallowRef<Snapshot[]>([]), future = shallowRef<Snapshot[]>([])
 const snapshot = ():Snapshot => ({doc:cloneMrd(doc.value),page:pageIndex.value,sheet:sheetIndex.value,index:index.value,row:row.value,col:col.value})
 function record(before:Snapshot) {
@@ -178,11 +180,17 @@ function record(before:Snapshot) {
 function select(i=-1,r=0,c=0) {
   index.value=i; row.value=r; col.value=c
 }
-function history(redo=false) {
+async function history(redo=false) {
   const from=redo?future:past, to=redo?past:future
   const state=from.value.at(-1)
-  if (!state) return
-  to.value=[...to.value,snapshot()]
+  if (!state || syncingPrint.value) return
+  if(state.linked){
+    syncingPrint.value=true
+    try { await state.linked.apply(redo?'redo':'undo') }
+    catch(e){toast(e instanceof Error?e.message:'Falha na sincronização.','error');return}
+    finally{syncingPrint.value=false}
+  }
+  to.value=[...to.value,{...snapshot(),linked:state.linked}]
   from.value=from.value.slice(0,-1)
   doc.value=state.doc; sheetIndex.value=state.sheet; pageIndex.value=state.page; select(state.index,state.row,state.col)
   picking.value=false
@@ -288,7 +296,23 @@ function modifyGrid(axis:'row'|'col', ev:Event) {
   })
 }
 
-function applyProposal(next:MrdDocument) {
+async function applyProposal(next:MrdDocument,linked?:LinkedMove) {
+  if(syncingPrint.value || stale.value || dragging.value) return
+  if(linked){
+    const issues=[...checkMrd(next,source.target),...layoutIssues(next)]
+    if(issues.length){toast(issues.join(' '),'error');return}
+    const before=snapshot()
+    syncingPrint.value=true
+    try{
+      await linked.apply('move')
+      record({...before,linked})
+      doc.value=cloneMrd(next)
+      select()
+      panel.value=''
+    } catch(e){toast(e instanceof Error?e.message:'Falha ao sincronizar o modelo.','error')}
+    finally {syncingPrint.value=false}
+    return
+  }
   if (stale.value || dragging.value) return
   edit(()=>{
     const problems=[...checkMrd(next,source.target),...layoutIssues(next)]
@@ -491,7 +515,7 @@ watch([preview, sheetIndex, pageCount], () => {
 
 <template>
   <Teleport to="body">
-    <section ref="root" class="mrd" role="dialog" aria-modal="true" aria-label="Editor de impressão" tabindex="-1" @keydown.stop="keyboard">
+    <section ref="root" :inert="syncingPrint" class="mrd" role="dialog" aria-modal="true" aria-label="Editor de impressão" tabindex="-1" @keydown.stop="keyboard">
       <header>
         <i class="bi bi-file-earmark-richtext heading" aria-hidden="true"/>
         <div class="title">

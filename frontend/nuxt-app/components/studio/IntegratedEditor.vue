@@ -3,7 +3,8 @@ import StudioMrdEntry from './MrdEntry.vue'
 import { uxMrdSource } from '~/utils/mrdSources'
 import type { StudioNormality, StudioDraft, StudioSection, StudioItem, StudioVariable } from '~/types/studioDraft'
 import { describeVoiceChange, type VoiceChangeSection } from '~/utils/voiceChange'
-import {normalitySummary,normalityOrigin} from '~/utils/studioNormality'
+import { localMove, type LinkedMove, type ChatCommand, type Thread } from '../../utils/studioConversation'
+import {normalitySeed,normalitySummary,normalityOrigin} from '~/utils/studioNormality'
 import type {RemovalBlock} from '~/utils/studioDependencies'
 import { canMoveMeasureGroup, resolveMeasureMove, type MeasureGroupMove, type MeasureMove } from '~/utils/studioGesture'
 const props=defineProps<{normalities?:boolean;guided?:boolean;realtimeAvailable?:boolean;gesturesEnabled?:boolean}>()
@@ -332,12 +333,68 @@ function keyboard(event: KeyboardEvent) {
 function scrollToItem(id?: string) { if (id) document.querySelector(`[data-studio-id='${id}']`)?.scrollIntoView({behavior: 'smooth'}) }
 onMounted(() => window.addEventListener('keydown', keyboard))
 onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
+const chatFields=computed(()=>draft.value?.document.secoes.flatMap(section=>section.itens.map((item,position)=>{
+  const variable=byId.value.get(item.codVariavel || 0)
+  const seed=normalitySeed(item,variable)
+  return {
+    id:item.id,name:label(item),section:section.nome,sectionId:section.id,position,graph:item.exibirGrafico,
+    imported:!!item.imported,precision:String(item.imported?.properties.casasDecimais ?? ''),
+    unit:String(item.imported?.properties.medida || variable?.unidade || ''),
+    summary:normalitySummary(item,variable),rows:seed.rows,
+    complex:!!(seed.blocked || seed.comment || new Set(seed.rows.map(r=>r.sexo)).size!==seed.rows.length || seed.rows.some(r=>r.classe || !['A','M','F'].includes(r.sexo))),
+    formula:variable?.formula || String(item.imported?.properties.formula || item.imported?.properties.funcao || ''),
+    dependencies:variable?.dependencias?.map(code=>byId.value.get(code)?.nome || String(code))
+  }
+})) ?? [])
+const chatArchive=computed(()=>{
+  const path='/api/studio/assistente/'+draft.value?.id
+  return {
+    load:()=>api.get<{version:string;threads:Thread[]}>(path),
+    save:(version:string,threads:Thread[])=>api.post<{version:string}>(path,{version,threads})
+  }
+})
+async function prepareChat(instruction:string,itemId?:string,previous?:string){
+  const result=await api.post<{commands:ChatCommand[];answer:string}>('/api/studio/assistente/'+draft.value!.id+'/proposta',
+    {instruction,itemId,previous,revision:draft.value!.revision})
+  return result
+}
+async function executeChat(command:ChatCommand){
+  const before=draft.value!
+  if(voiceActive.value || busy.value || pending.value || before.archived) throw Error('Conclua a edição em andamento.')
+  await send(command.type,command.payload)
+  if(draft.value?.id!==before.id || draft.value.revision<=before.revision)
+    throw Error(error.value || 'Confira as dependências e o estado do rascunho.')
+  if(typeof command.payload.itemId==='string') feedback.show([command.payload.itemId],'Alteração aplicada.')
+}
+provide('studioLinkedMove',(text:string,revision:number):LinkedMove=>{
+  const id=draft.value?.id
+  if(!id || draft.value?.revision!==revision) throw Error('Reabra o impresso pela revisão atual do modelo.')
+  const move=localMove(text,chatFields.value)
+  if(!move) throw Error('Use “Mova X abaixo de Y no modelo e na impressão”.')
+  let expected=revision
+  return {
+    summary:'Modelo · '+move.description,
+    async apply(action){
+      if(draft.value?.id!==id || draft.value.revision!==expected)
+        throw Error('O modelo mudou. Confira o histórico antes de continuar.')
+      const command=action==='move'
+        ? {type:'moveItem',payload:{itemId:move.item.id,sectionId:move.target.sectionId,position:move.position}}
+        : {type:action,payload:{}}
+      await executeChat(command)
+      expected=draft.value.revision
+    }
+  }
+})
+function chatDetail(id:string){
+  const section=draft.value?.document.secoes.find(s=>s.itens.some(item=>item.id===id))
+  if(section) openNormality(section.itens.find(item=>item.id===id)!,section.nome)
+}
 </script>
 
 <template>
   <div class="space-y-4" :class="{'guided-editor':guided}">
     <StudioNormalityTarget v-if="normalSpeech" :instruction="normalSpeech" :items="normalTargets" :selected="selectedItem" @choose="chooseNormalTarget" @close="normalSpeech=''" />
-    <StudioNormalityEditor v-if="normalities && normalEdit && normalEdit.draftId===draft?.id" :catalog="catalog" :name="label(normalEdit.item)" :section="normalEdit.section" :unit="byId.get(normalEdit.item.codVariavel || 0)?.unidade || String(normalEdit.item.imported?.properties.medida || '')" :item="normalEdit.item" :summary="normalitySummary(normalEdit.item, byId.get(normalEdit.item.codVariavel || 0))" :current="normalEdit.item.normality" :variable="byId.get(normalEdit.item.codVariavel || 0)" :imported="!!draft?.document.importedJson" :stale="draft?.revision!==normalEdit.revision" :busy="busy" :error="error" :suggestion="normalEdit.instruction" @close="normalEdit=null" @apply="applyNormality" />
+    <StudioNormalityEditor v-if="normalEdit && normalEdit.draftId===draft?.id" :catalog="catalog" :name="label(normalEdit.item)" :section="normalEdit.section" :unit="byId.get(normalEdit.item.codVariavel || 0)?.unidade || String(normalEdit.item.imported?.properties.medida || '')" :item="normalEdit.item" :summary="normalitySummary(normalEdit.item, byId.get(normalEdit.item.codVariavel || 0))" :current="normalEdit.item.normality" :variable="byId.get(normalEdit.item.codVariavel || 0)" :imported="!!draft?.document.importedJson" :stale="draft?.revision!==normalEdit.revision" :busy="busy" :error="error" :suggestion="normalEdit.instruction" @close="normalEdit=null" @apply="applyNormality" />
     <StudioDependencyNotice :block="blocked" @close="blocked=null" @locate="locateDependents" />
     <StudioMeasureChoice v-if="draft && choices" :token="choices.token" :candidates="choices.candidates" :sections="draft.document.secoes" :section="choiceSection" :busy="choiceBusy" :error="choiceError" :stale="choiceStale" :retry-code="choiceCode" @section="choiceSection=$event" @choose="resolveChoice" @cancel="cancelChoice" />
     <StudioVoiceStart v-if="guided && (!draft || sourceOpen)" v-model="source" :disabled="voiceActive || busy || !!pending"
@@ -419,6 +476,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keyboard))
       <button class="action" :disabled="busy" @click="discardPending">Conferir estado e descartar tentativa</button>
     </div>
     <div v-if="draft" v-show="!guided || !sourceOpen" :class="guided ? 'voice-workspace' : 'space-y-4'">
+      <StudioChat :key="'chat-'+draft.id" :title="draft.document.nome" :archive="chatArchive" :revision="draft.revision" :visible="!sourceOpen"
+        :fields="chatFields" :selected="selectedItem" :history="history" :prepare="prepareChat" :execute="executeChat"
+        :disabled="voiceActive || busy || !!pending || !!choices || !!normalEdit || draft.archived"
+        @locate="id=>{selectedItem=id;scrollToItem(id)}" @advanced="chatDetail"/>
       <StudioVoiceWorkspaceHeader v-if="guided" :key="draft.id" ref="workspaceHeader" :title="draft.document.nome"
         :storage-status="sync" :imported="!!draft.document.importedJson" :phase="phase"
         :open-disabled="voiceActive || busy || !!pending || !!choices"

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { iaRange, iaFilterQuery, iaTestOutcome, iaTestLabels, iaCallFilterQuery, iaMetricText, iaCostText } from '../utils/iaConsumo.ts'
+import { iaCompare, iaRange, iaFilterQuery, iaTestOutcome, iaTestLabels, iaCallFilterQuery, iaMetricText, iaCostText } from '../utils/iaConsumo.ts'
 
 test('período usa dias de Brasília e inclui o primeiro e o último dia', () => {
   assert.deepEqual(iaRange(7, new Date('2026-12-14T01:00:00Z')), { from: '2026-12-07', to: '2026-12-13' })
@@ -49,4 +49,20 @@ test('custos decimais serializados como texto preservam até 12 casas sem perda'
   assert.equal(iaCostText({ currency: 'USD', total: '1234567890123456.123456789012', samples: 1 }), 'USD 1.234.567.890.123.456,123456789012')
   assert.equal(iaCostText({ currency: 'USD', total: '0.000000000001', samples: 1 }), 'USD 0,000000000001')
   assert.equal(iaCostText({ currency: 'USD', total: '0.000000000000', samples: 1 }), 'USD 0')
+})
+
+test('comparação preserva moeda, precisão, amostras e modelo solicitado', () => {
+  const group = (requestedModel: string, total: string, samples: number) => ({
+    requestedModel, model: null, day: '2026-12-01', module: 'studio', provider: 'cursor', isTest: false, operation: 'voz',
+    totals: { attempts: 2, succeeded: 1, cancelled: 0, failed: 1, totalTokens: { samples, total: samples ? 0 : null },
+      costs: [{ currency: 'USD', total, samples: 1 }, { currency: 'BRL', total: '0', samples: 1 }] }
+  })
+  const groups = [group('a','1234567890123456.000000000001',0),group('b','0.000000000002',1)] as Parameters<typeof iaCompare>[0]
+  const [row] = iaCompare(groups,'module')
+  assert.equal(row!.costs.get('USD')!.total,'1234567890123456.000000000003')
+  assert.equal(row!.costs.get('BRL')!.samples,2)
+  assert.deepEqual(row!.tokens,{total:0,samples:1})
+  assert.equal(iaCompare(groups,'model').length,2)
+  assert.equal(iaCompare(groups,'model')[0]!.tokens.total,null)
+  assert.equal(iaCompare(groups,'day')[0]!.attempts,4)
 })

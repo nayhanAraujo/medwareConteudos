@@ -44,7 +44,16 @@ public sealed class StudioDraftController(StudioDraftService drafts, IFormulasMo
     [HttpGet] public async Task<IActionResult> List([FromQuery] bool archived, CancellationToken ct) => Ok(await drafts.List(Owner, archived, ct));
     [HttpPost] public async Task<IActionResult> Create(DraftCreate request, CancellationToken ct) => Ok(await drafts.Create(Owner, request, ct));
     [HttpGet("{id:guid}")] public async Task<IActionResult> Get(Guid id, CancellationToken ct) => Ok(await drafts.Get(id.ToString(), Owner, ct));
-    [HttpPost("{id:guid}/comandos")] public async Task<IActionResult> Command(Guid id, DraftCommand request, CancellationToken ct) => Ok(await drafts.Command(id.ToString(), Owner, request, ct));
+    [HttpPost("{id:guid}/comandos")] public async Task<IActionResult> Command(Guid id, DraftCommand request, CancellationToken ct)
+    {
+        if(request.Type=="chatProperty" && request.Payload.GetProperty("property").GetString()=="referenciaFormula")
+        {
+            var permissions=HttpContext.RequestServices.GetRequiredService<IPermissionService>();
+            if(!await permissions.HasPermissionAsync(Owner,User.FindFirstValue(ClaimTypes.Role) ?? "","formulas","editar",ct))
+                return Forbid();
+        }
+        return Ok(await drafts.Command(id.ToString(), Owner, request, ct));
+    }
     public sealed record SpokenEdit(string Transcript,string CommandId,long ExpectedRevision,
         MdwConteudos.Api.Modules.RealtimeVoice.RealtimeSelection? Selection = null);
     [HttpPost("{id:guid}/utterance"), RequirePermission("studio","voz")]

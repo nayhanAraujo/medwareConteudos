@@ -5,7 +5,8 @@ import { uxMrdSource } from '~/utils/mrdSources'
 import { describeVoiceChange, type VoiceChangeSection } from '~/utils/voiceChange'
 import type {VoiceSessionResponse} from '~/types/voice'
 import type {RemovalBlock} from '~/utils/studioDependencies'
-import {isNormalityInstruction,normalitySummary} from '~/utils/studioNormality'
+import type {ChatCommand,ChatField} from '../../utils/studioConversation'
+import {normalitySeed,isNormalityInstruction,normalitySummary} from '~/utils/studioNormality'
 import type {StudioNormality,StudioSection,StudioVariable,StudioItem} from '~/types/studioDraft'
 import { canMoveMeasureGroup, type GestureSelection, type MeasureGroupMove, type MeasureMove } from '~/utils/studioGesture'
 const props=defineProps<{realtimeAvailable:boolean;busy:boolean;applying?:boolean;listening:boolean;speechSupported:boolean;speechError:string|null;transcript:string;download:()=>Promise<boolean>;measureNotice?:string;normalities?:boolean;gesturesEnabled?:boolean}>()
@@ -16,8 +17,35 @@ const normalCatalog=ref<StudioVariable[]>([])
 const normalEdit=ref<{session:string; id:string; code?:number|null; section:string; name:string; unit:string; summary:string; item:StudioItem; current:StudioNormality|null; revision:number; hash:string; instruction?:string}|null>(null)
 const normalSpeech=ref('')
 const normalUndo=ref<number|null>(null)
-const normalTargets=computed(()=>snapshot(store.camposScript.camposScript).flatMap(s=>s.items.map(i=>({...i,section:s.name}))))
-async function openNormality(id:string,instruction?:string){
+const normalTargets=computed(()=>snapshot(store.camposScript.camposScript).flatMap(s=>s.items.map((i,position)=>({...i,section:s.name,sectionId:s.id,position}))))
+const chatEdit=ref<typeof normalEdit.value>(null)
+async function chatField(id:string):Promise<ChatField> {
+  await openNormality(id,undefined,true)
+  const edit=chatEdit.value
+  if(!edit || edit.id!==id || edit.revision!==store.revision) throw Error(error.value||'Confira a medida selecionada.')
+  const seed=normalitySeed(edit.item,normalCatalog.value.find(v=>v.codVariavel===edit.code))
+  return {id,name:edit.name,section:edit.section,unit:edit.unit,summary:edit.summary,rows:seed.rows,
+    complex:!!(seed.blocked || seed.comment || seed.rows.some(r=>r.classe) || new Set(seed.rows.map(r=>r.sexo)).size!==seed.rows.length)}
+}
+async function executeChat(command:ChatCommand){
+  const before=store.revision
+  const id=String(command.payload.itemId)
+  if(command.type==='setNormality'){
+    if(!chatEdit.value || chatEdit.value.id!==id || chatEdit.value.revision!==before) await chatField(id)
+    if(before!==store.revision) throw Error('O modelo mudou. Revise os limites novamente.')
+    await applyNormality(command.payload.normality as StudioNormality|null,undefined,chatEdit.value)
+  } else if(command.type==='moveItem'){
+    const section=snapshot(store.camposScript.camposScript).find(s=>s.id===command.payload.sectionId)
+    if(!section) throw Error('Confira a seção de destino.')
+    const target=section.items.filter(item=>item.id!==id)[Number(command.payload.position)]
+    await manual(id,'move',{sectionId:section.id,beforeItemId:target?.id??null})
+  } else if(command.type==='deleteItem') await manual(id)
+  else if(command.type==='undo'||(command.type==='redo' && store.isImported)) await manual(null,command.type)
+  else throw Error('Use o painel de edição por etapas para este ajuste.')
+  if(before===store.revision) throw Error(error.value || 'Revise a operação no modo voz.')
+}
+async function openNormality(id:string,instruction?:string,forChat=false){
+  if(forChat) chatEdit.value=null
   const session=store.sessionId
   if(!session || normalEdit.value || creating.value || !props.normalities)return
   creating.value=true;error.value=''
@@ -34,12 +62,12 @@ async function openNormality(id:string,instruction?:string){
     const variable = variables.data.find(v => v.codVariavel === (current.codVariavel ?? node?.codVariavel))
     const item:StudioItem = { id, codVariavel:variable?.codVariavel ?? null, exibirGrafico:false, normality:current.normality,
       imported:store.isImported || !variable ? { position:0, properties:{...field} } : undefined }
-    normalEdit.value={session,id,item,name:field.descricao || field.nome || 'Medida',unit:field.medida||'',section:node?.sectionName||'',code:current.codVariavel??node?.codVariavel,current:current.normality,revision:current.revision,hash:latest.documentHash,instruction,
+    const target=forChat?chatEdit:normalEdit
+    target.value={session,id,item,name:field.descricao || field.nome || 'Medida',unit:field.medida||'',section:node?.sectionName||'',code:current.codVariavel??node?.codVariavel,current:current.normality,revision:current.revision,hash:latest.documentHash,instruction,
       summary:normalitySummary(item,variable)}
   }catch(e){error.value=e instanceof Error?e.message:'Falha ao consultar normalidade.'}finally{creating.value=false}
 }
-async function applyNormality(normality:StudioNormality|null,codVariavel?:number){
-  const edit=normalEdit.value
+async function applyNormality(normality:StudioNormality|null,codVariavel?:number,edit=normalEdit.value){
   if(!edit || creating.value || edit.session!==store.sessionId || edit.revision!==store.revision)return
   creating.value=true;error.value=''
   try{
@@ -52,6 +80,14 @@ function requestNormality(text:string){
   if(props.normalities && !normalSpeech.value && !normalEdit.value)normalSpeech.value=text
 }
 function chooseNormalTarget(id:string){const text=normalSpeech.value;normalSpeech.value='';void openNormality(id,text)}
+async function forwardChat(text:string){
+  if(props.normalities && isNormalityInstruction(text)){
+    requestNormality(text)
+    return 'Escolha a medida e revise os intervalos no editor de normalidades.'
+  }
+  emit('update:transcript',text)
+  return 'Instrução pronta no modo por etapas. Confira e use Aplicar alteração.'
+}
 function applySteps(){
   if (isStudioPositionCommand(props.transcript)) { gestureControls.value?.confirmPositions(); return }
   if(props.normalities && isNormalityInstruction(props.transcript))requestNormality(props.transcript)
@@ -265,6 +301,7 @@ defineExpose({locate, receiveChoice})
         <StudioRealtimeVoicePanel :confirm-positions="confirmGesturePositions" v-if="mode === 'continuous'" :key="store.sessionId" ref="pane" @temporary-change="notifyVoiceChange" @normality="requestNormality" friendly :audio-suspended="creating || !!normalEdit || !!normalSpeech" :item-name="normalTargets.find(item => item.id === voiceSelection.itemId)?.name" :section-name="snapshot(store.camposScript.camposScript).find(section => section.id === voiceSelection.sectionId)?.name" :context="voiceSelection" @mutating="voiceMutating = $event" :awaiting-choice="!!choice"
           @choice="receiveChoice" @active="value => { active = value; if (value) editing() }" @blocked="emit('blocked', $event)" @fallback="switchMode('steps')" />
         <StudioDsCard v-else title="Assistente de voz">
+          <StudioChat :key="store.sessionId" :visible="!sourceOpen" title="Modo Voz" :fields="normalTargets" :normalities="normalities" :load-field="chatField" :execute="executeChat" :selected="voiceSelection.itemId" @advanced="openNormality" :revision="store.revision" :disabled="busy || listening || creating || !!normalEdit || !!pendingManual || !!choice" :forward="forwardChat"/>
           <StudioVoiceStepControls hands-free :model-value="transcript" :listening="listening" :supported="speechSupported" :busy="busy" :applying="applying"
             :disabled="creating || !!pendingManual || !!choice || !!normalEdit || !!normalSpeech || sourceOpen" @speak="editing(); emit('speak')" @stop="emit('stop')" @apply="applySteps"
             @update:model-value="value => { editing(); emit('update:transcript', value) }" />
