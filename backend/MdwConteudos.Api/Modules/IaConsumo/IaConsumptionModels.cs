@@ -14,6 +14,8 @@ public sealed class IaConsumptionQuery
 }
 public sealed record IaConsumptionMetric(decimal? Total, long Samples);
 public sealed record IaConsumptionCurrency(string Currency, [property: JsonNumberHandling(JsonNumberHandling.WriteAsString)] decimal Total, long Samples);
+public sealed record IaVoiceConsumption(long Sessions, decimal SessionSeconds, long Responses, long TtsAttempts,
+    long TtsSamples, decimal TtsCharacters, IaConsumptionCurrency? SessionEstimate, IaConsumptionCurrency? TtsEstimate);
 public sealed record IaConsumptionTotals(long Attempts, long Succeeded, long Failed, long Cancelled,
     IaConsumptionMetric InputTokens, IaConsumptionMetric OutputTokens, IaConsumptionMetric TotalTokens,
     IaConsumptionMetric CachedInputTokens, IaConsumptionMetric ReasoningTokens,
@@ -25,4 +27,4 @@ public sealed record IaConsumptionHealth(string Status, long Pending, long Quara
     long DetectedGaps, bool GapCountComplete);
 public sealed record IaConsumptionReport(string SourceStatus, string? Message, IaPeriod Period,
     string TimeZone, string Tests, IaConsumptionTotals? Summary, IaConsumptionGroup[] Groups,
-    IaConsumptionHealth Recording, DateTimeOffset QueriedAtUtc);
+    IaConsumptionHealth Recording, DateTimeOffset QueriedAtUtc, IaVoiceConsumption? Voice = null);

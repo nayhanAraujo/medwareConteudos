@@ -40,12 +40,20 @@ async function context(role = 'admin', theme = 'dark', width = 1440) {
       if (role !== 'admin') forbiddenCalls.push(url.pathname)
       callQueries.push(url.searchParams.toString())
       if (callMode === 'error') return route.fulfill({ status: 503, json: { message: 'secret-call-error' } })
+      const operation = url.searchParams.get('operation')
+      const voice = callMode !== 'voice' ? undefined : {
+        sessions: operation === 'realtime-tts' ? 0 : 1, sessionSeconds: 300,
+        responses: operation === 'realtime-tts' ? 0 : 2, ttsAttempts: operation === 'realtime-sessao' ? 0 : 2,
+        ttsSamples: 1, ttsCharacters: 13,
+        sessionEstimate: { currency: 'USD', total: '0.40', samples: 1 },
+        ttsEstimate: { currency: 'USD', total: '0.000195', samples: 1 }
+      }
       return route.fulfill({ json: { data: {
         sourceStatus: callMode === 'missing' ? 'ausente' : 'disponivel', message: callMode === 'missing' ? 'Registro de chamadas não instalado.' : null,
         period: { from: url.searchParams.get('from'), to: url.searchParams.get('to') }, timeZone: 'America/Sao_Paulo', tests: url.searchParams.get('tests'),
         summary: callMode === 'missing' ? null : callMode === 'empty' ? { ...callTotals, attempts: 0, costs: [], inputTokens: missingMetric, totalTokens: missingMetric } : callTotals,
         groups: callMode === 'empty' ? [] : [{ module: 'studio', provider: 'openai', model: null, requestedModel: 'whisper-1', operation: 'transcription', isTest: url.searchParams.get('tests') === 'only', day: '2026-12-13', totals: callTotals }],
-        recording: { status: 'pendente', pending: 1, quarantined: 0, detectedGaps: 0, gapCountComplete: false }, queriedAtUtc: '2026-12-13T12:00:00Z'
+        voice, recording: { status: 'pendente', pending: 1, quarantined: 0, detectedGaps: 0, gapCountComplete: false }, queriedAtUtc: '2026-12-13T12:00:00Z'
       } } })
     }
     if (url.pathname.endsWith('/api/web/ia/consumo')) {
@@ -182,6 +190,29 @@ try {
   await view('Limpar')
   await callsPanel.getByText('Tentativas registradas', { exact: true }).waitFor()
   assert.equal(new URLSearchParams(callQueries.at(-1)).get('tests'), 'exclude')
+  callMode = 'voice'
+  await view('Aplicar')
+  const voiceTable = p.getByRole('region', { name: 'Consumo de voz do Studio' })
+  const continuous = voiceTable.getByRole('row').filter({ hasText: 'Conversação contínua' })
+  const tts = voiceTable.getByRole('row').filter({ hasText: 'Responder por voz' })
+  await continuous.waitFor()
+  assert.match(await continuous.innerText(), /1 sessão · 5 min/)
+  assert.match(await continuous.innerText(), /USD 0,4/)
+  assert.match(await continuous.innerText(), /Não informado pelo provedor/)
+  assert.match(await tts.innerText(), /13 caracteres/)
+  assert.match(await tts.innerText(), /USD 0,000195/)
+  assert.doesNotMatch(await callsPanel.locator('.ia-stats').innerText(), /USD 0,4|USD 0,000195/)
+  await view('Mais filtros')
+  for (const [name, operation] of [['Conversação contínua', 'realtime-sessao'], ['Responder por voz', 'realtime-tts']]) {
+    await p.getByRole('button', { name, exact: true }).click()
+    await view('Aplicar')
+    await voiceTable.getByRole('rowheader', { name, exact: true }).waitFor()
+    assert.equal(await voiceTable.getByRole('rowheader').count(), 1)
+    const query = new URLSearchParams(callQueries.at(-1))
+    assert.equal(query.get('module'), 'studio')
+    assert.equal(query.get('provider'), 'xai')
+    assert.equal(query.get('operation'), operation)
+  }
   await view('Análises de Orçamentos')
   await p.locator('#ia-from').focus(); await p.keyboard.press('Tab')
   assert.notEqual(await p.evaluate(() => document.activeElement.tagName), 'BODY')

@@ -50,11 +50,30 @@ CONSTRAINT CK_IACONSUMO_T16 CHECK(TOKENSAUDIOSAIDA IS NULL OR TOKENSAUDIOSAIDA>=
             await c.ExecuteAsync(new CommandDefinition($"CREATE TABLE IACONSUMO({Definition})", transaction: tx, cancellationToken: ct));
         await c.ExecuteAsync(new CommandDefinition("CREATE OR ALTER EXCEPTION EX_IACONSUMO_ESQUEMA 'Esquema IACONSUMO incompativel; nenhuma remocao autorizada.'", transaction: tx, cancellationToken: ct));
         await c.ExecuteAsync(new CommandDefinition(Validation, transaction: tx, cancellationToken: ct));
+        await c.ExecuteAsync(new CommandDefinition(VoiceMigration, transaction: tx, cancellationToken: ct));
         // Existing incompatible schemas fail closed; never drop or rewrite consumption data.
         if (await c.ExecuteScalarAsync<int>(new CommandDefinition("SELECT COUNT(*) FROM RDB$INDICES WHERE RDB$INDEX_NAME='IX_IACONSUMO_DTHRINICIO'", transaction: tx, cancellationToken: ct)) == 0)
             await c.ExecuteAsync(new CommandDefinition("CREATE INDEX IX_IACONSUMO_DTHRINICIO ON IACONSUMO(DTHRINICIO)", transaction: tx, cancellationToken: ct));
         await tx.CommitAsync(ct);
     }
+    public const string VoiceMigration = """
+EXECUTE BLOCK AS
+BEGIN
+IF (NOT EXISTS(SELECT 1 FROM RDB$RELATION_FIELDS WHERE RDB$RELATION_NAME='IACONSUMO' AND RDB$FIELD_NAME='CARACTERESENTRADA')) THEN
+    EXECUTE STATEMENT 'ALTER TABLE IACONSUMO ADD CARACTERESENTRADA BIGINT CONSTRAINT CK_IACONSUMO_CARACTERES CHECK (CARACTERESENTRADA > 0)';
+ELSE IF (NOT EXISTS(
+    SELECT 1 FROM RDB$RELATION_FIELDS r JOIN RDB$FIELDS f ON f.RDB$FIELD_NAME=r.RDB$FIELD_SOURCE
+    WHERE r.RDB$RELATION_NAME='IACONSUMO' AND r.RDB$FIELD_NAME='CARACTERESENTRADA'
+    AND f.RDB$FIELD_TYPE=16 AND COALESCE(r.RDB$NULL_FLAG,0)=0 AND COALESCE(f.RDB$FIELD_SUB_TYPE,0)=0 AND COALESCE(f.RDB$FIELD_SCALE,0)=0
+) OR NOT EXISTS(
+    SELECT 1 FROM RDB$RELATION_CONSTRAINTS c JOIN RDB$CHECK_CONSTRAINTS cc ON cc.RDB$CONSTRAINT_NAME=c.RDB$CONSTRAINT_NAME
+    JOIN RDB$TRIGGERS t ON t.RDB$TRIGGER_NAME=cc.RDB$TRIGGER_NAME
+    WHERE c.RDB$RELATION_NAME='IACONSUMO' AND c.RDB$CONSTRAINT_NAME='CK_IACONSUMO_CARACTERES' AND c.RDB$CONSTRAINT_TYPE='CHECK'
+    AND COALESCE(t.RDB$TRIGGER_INACTIVE,0)=0
+    AND UPPER(REPLACE(REPLACE(REPLACE(REPLACE(CAST(t.RDB$TRIGGER_SOURCE AS VARCHAR(2048)),ASCII_CHAR(13),''),ASCII_CHAR(10),''),ASCII_CHAR(9),''),' ',''))='CHECK(CARACTERESENTRADA>0)'
+)) THEN EXCEPTION EX_IACONSUMO_ESQUEMA;
+END
+""";
     public const string Validation = """
 EXECUTE BLOCK AS
 BEGIN

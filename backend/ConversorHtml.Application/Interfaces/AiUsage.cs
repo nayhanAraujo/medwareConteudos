@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace ConversorHtml.Application.Interfaces;
 
 public enum AiUsageOutcome { Succeeded, Failed, Cancelled }
@@ -11,12 +13,13 @@ public sealed record AiUsageEvent(
     decimal? ActualCost = null, string? Currency = null,
     string? RequestedModel = null, string? ProviderResponseId = null,
     long? CachedInputTokens = null, long? ReasoningTokens = null,
-    long? AudioInputTokens = null, long? AudioOutputTokens = null, string AdapterVersion = "1");
+    long? AudioInputTokens = null, long? AudioOutputTokens = null, string AdapterVersion = "1",
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? InputCharacters = null);
 public sealed record AiUsageRecordResult(AiUsageRecordStatus Status);
 public interface IAiUsageRecorder
 {
     // One final event per external attempt. Persistence retries reuse AttemptId.
-    // Only actual provider metrics; unknown values stay null, never estimates.
+    // Provider metrics and measured request metadata. Unknown values stay null.
     // Cancellation of the originating request does not discard an already completed attempt.
     Task<AiUsageRecordResult> RecordAsync(AiUsageEvent usage, CancellationToken cancellationToken = default);
 }

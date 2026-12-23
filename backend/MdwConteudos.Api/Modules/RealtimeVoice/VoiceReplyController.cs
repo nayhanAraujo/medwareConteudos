@@ -67,7 +67,8 @@ public sealed class VoiceReplyController(IOptions<RealtimeVoiceOptions> options,
                 if (ct.IsCancellationRequested) outcome = AiUsageOutcome.Cancelled;
                 return StatusCode(504);
             }
-            finally { await attempt.CompleteAsync(outcome); }
+            // The fixed Portuguese phrases use only single UTF-16 code units per character.
+            finally { await attempt.CompleteAsync(outcome, inputCharacters: text.Length); }
         }
         finally { Gate.Release(); }
     }

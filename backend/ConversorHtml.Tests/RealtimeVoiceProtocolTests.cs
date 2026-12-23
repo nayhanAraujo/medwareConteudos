@@ -27,7 +27,7 @@ public class RealtimeVoiceProtocolTests
         { Events.Enqueue(usage); return Task.FromResult(new AiUsageRecordResult(AiUsageRecordStatus.Persisted)); }
     }
     [Fact]
-    public async Task UsageRecordsOnlyFinalResponseOnceAndCancelsUnfinishedResponse()
+    public async Task UsageRecordsOneSessionAndOneEventPerResponse()
     {
         var usage = new UsageRecorder();
         await using var fixture = new Fixture(usage: usage);
@@ -41,12 +41,34 @@ public class RealtimeVoiceProtocolTests
         await fixture.Expect("Transcript");
         Assert.Single(usage.Events);
         await fixture.Session.StopAsync();
-        Assert.Equal(2,usage.Events.Count);
+        await fixture.Session.StopAsync();
+        Assert.Equal(3, usage.Events.Count);
         var success=usage.Events.First();Assert.Equal(AiUsageOutcome.Succeeded,success.Outcome);
         Assert.Equal(13L,success.TotalTokens);Assert.Equal(6L,success.AudioInputTokens);Assert.Equal(3L,success.AudioOutputTokens);Assert.Equal(2L,success.CachedInputTokens);
         Assert.Equal("grok-actual",success.Model);Assert.Equal("r-usage",success.ProviderResponseId);Assert.Null(success.ActualCost);
-        Assert.Equal(AiUsageOutcome.Cancelled,usage.Events.Last().Outcome);Assert.Null(usage.Events.Last().TotalTokens);
+        var unfinished = Assert.Single(usage.Events, e => e.ProviderResponseId == "unfinished");
+        Assert.Equal(AiUsageOutcome.Cancelled, unfinished.Outcome);
+        Assert.Null(unfinished.TotalTokens);
+        var session = Assert.Single(usage.Events, e => e.Operation == "realtime-sessao");
+        Assert.Equal(AiUsageOutcome.Succeeded, session.Outcome);
+        Assert.True(session.StartedAtUtc <= success.StartedAtUtc);
+        Assert.True(session.FinishedAtUtc >= success.FinishedAtUtc);
+        Assert.Null(session.ActualCost);
+        Assert.Null(session.TotalTokens);
         Assert.DoesNotContain("PRIVATE",JsonSerializer.Serialize(usage.Events));
+    }
+
+    [Fact]
+    public async Task UsageRecordsAnOpenedSessionEvenWithoutResponses()
+    {
+        var usage = new UsageRecorder();
+        await using var fixture = new Fixture(usage: usage);
+        await fixture.Start();
+        await fixture.Session.StopAsync();
+        var session = Assert.Single(usage.Events);
+        Assert.Equal("realtime-sessao", session.Operation);
+        Assert.Equal(AiUsageOutcome.Succeeded, session.Outcome);
+        Assert.Null(session.TotalTokens);
     }
 
     [Fact]

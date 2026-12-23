@@ -23,6 +23,10 @@
           <div v-show="advanced" id="ia-extra">
           <DsInput id="ia-calls-model" v-model="callFilters.model" label="Modelo solicitado ou retornado" placeholder="Todos os modelos" />
           <DsInput id="ia-calls-operation" v-model="callFilters.operation" label="Operação" placeholder="Todas as operações" />
+          <div class="ia-presets" role="group" aria-label="Filtros de voz do Studio">
+            <DsButton v-for="operation in ['realtime-sessao', 'realtime-tts']" :key="operation" type="button" variant="secondary" size="sm"
+              :aria-pressed="callFilters.operation === operation" @click="selectVoiceOperation(operation)">{{ label(operation) }}</DsButton>
+          </div>
           <DsSelect id="ia-calls-tests" v-model="callFilters.tests" label="Tipo de uso"><option value="exclude">Uso dos módulos (excluir testes de conexão)</option><option value="include">Uso dos módulos e testes de conexão</option><option value="only">Somente testes de conexão</option></DsSelect>
           </div>
         </form>
@@ -43,15 +47,35 @@
               <article><span>Tokens totais</span><strong>{{ iaMetricText(calls.summary.totalTokens) }}</strong>
                 <small>{{ coverage(calls.summary.totalTokens.samples, calls.summary.attempts) }}</small>
               </article>
-              <article><span>Custo informado</span>
+              <article><span>Custo informado pelo provedor</span>
                 <strong v-if="!calls.summary.costs.length">Não informado pelo provedor</strong>
                 <div v-for="cost in calls.summary.costs" :key="cost.currency">
                   <strong>{{ iaCostText(cost) }}</strong><small>{{ coverage(cost.samples, calls.summary.attempts) }}</small>
                 </div>
               </article>
             </div>
-            <p v-if="!calls.summary.attempts" class="ia-empty" role="status">Nenhuma chamada registrada para esses filtros.</p>
-            <template v-else>
+            <section v-if="voiceRows.length" aria-labelledby="ia-voice-heading">
+              <div class="ia-heading"><h3 id="ia-voice-heading">Voz do Studio</h3></div>
+              <p class="ia-note">As estimativas usam as tarifas públicas da xAI e ficam fora dos totais informados pelo provedor.</p>
+              <div class="ia-scroll" tabindex="0" role="region" aria-label="Consumo de voz do Studio">
+                <table>
+                  <thead><tr><th scope="col">Operação</th><th scope="col">Uso registrado</th><th scope="col">Custo estimado</th><th scope="col">Custo informado</th></tr></thead>
+                  <tbody>
+                    <tr v-for="row in voiceRows" :key="row.operation">
+                      <th scope="row">{{ label(row.operation) }}</th>
+                      <td>{{ row.usage }}<small>{{ row.detail }}</small></td>
+                      <td>{{ row.estimate ? iaCostText(row.estimate) : 'Sem dados para estimar' }}<small>{{ row.rate }}</small></td>
+                      <td>
+                        <span v-if="!row.costs.length">Não informado pelo provedor</span>
+                        <div v-for="cost in row.costs" :key="cost.currency">{{ iaCostText(cost) }}</div>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+            <p v-if="!calls.summary.attempts && !voiceRows.length" class="ia-empty" role="status">Nenhuma chamada registrada para esses filtros.</p>
+            <template v-if="calls.summary.attempts">
               <details>
                 <summary>Detalhamento de tokens</summary>
                 <p>Valores informados pelo provedor. As categorias podem se sobrepor. Dados ausentes não entram nos totais de tokens e custos.</p>
@@ -85,11 +109,11 @@
               <div class="ia-heading">
                 <h3>Comparação</h3>
                 <DsSelect id="ia-dimension" v-model="dimension" label="Agrupar por">
-                  <option value="module">Módulo</option><option value="provider">Provedor</option><option value="model">Modelo</option>
+                  <option value="module">Módulo</option><option value="provider">Provedor</option><option value="model">Modelo</option><option value="operation">Operação</option>
                 </DsSelect>
               </div>
               <div class="ia-scroll" tabindex="0" role="region" aria-label="Comparação de consumo">
-                <table><thead><tr><th>{{ dimension === 'model' ? 'Modelo' : dimension === 'module' ? 'Módulo' : 'Provedor' }}</th><th>Tentativas</th><th>Falhas</th><th>Tokens totais</th><th>Custo informado</th></tr></thead>
+                <table><thead><tr><th>{{ comparisonLabels[dimension] }}</th><th>Tentativas</th><th>Falhas</th><th>Tokens totais</th><th>Custo informado</th></tr></thead>
                   <tbody><tr v-for="(row,index) in comparison" :key="index">
                     <th scope="row"><template v-if="dimension === 'model'">Solicitado: {{ row.requested || 'Não informado' }}<small>Retornado: {{ row.name || 'Não informado' }}</small></template><template v-else>{{ label(row.name) }}</template></th>
                     <td>{{ number(row.attempts) }}</td><td>{{ number(row.failed) }}</td>
@@ -178,7 +202,7 @@
 </template>
 
 <script setup lang="ts">
-import { iaCompare, iaRange, iaFilterQuery, iaLabels, iaTestLabels, iaTestOutcome, iaCallFilterQuery, iaMetricText, iaCostText, type IaCallFilters, type IaCallReport, type IaIntegrationTest, type IaIntegration, type IaUsage, type IaFilters } from '~/utils/iaConsumo'
+import { iaCompare, iaRange, iaFilterQuery, iaLabels, iaTestLabels, iaTestOutcome, iaCallFilterQuery, iaMetricText, iaCostText, iaVoiceOperationLabels, type IaCallFilters, type IaCallReport, type IaIntegrationTest, type IaIntegration, type IaUsage, type IaFilters } from '~/utils/iaConsumo'
 definePageMeta({ layout: 'default', middleware: 'admin', compactWorkspace: true, themedContent: true })
 useHead({ title: 'IA e Consumo' })
 const auth = useAuthStore(), api = useApi()
@@ -188,7 +212,8 @@ const callFilters = reactive<IaCallFilters>({ ...iaRange(), module: '', provider
 const tab = ref(0)
 const advanced = ref(false)
 const dailyTable = ref(false)
-const dimension = ref<'module' | 'provider' | 'model'>('module')
+const comparisonLabels = { module: 'Módulo', provider: 'Provedor', model: 'Modelo', operation: 'Operação' }
+const dimension = ref<keyof typeof comparisonLabels>('module')
 const extraCount = computed(() => [callFilters.model.trim(), callFilters.operation.trim(), callFilters.tests !== 'exclude'].filter(Boolean).length)
 const comparison = computed(() => iaCompare(calls.value?.groups ?? [], dimension.value))
 const daily = computed(() => iaCompare(calls.value?.groups ?? [], 'day'))
@@ -207,9 +232,14 @@ function clearCalls() {
   advanced.value = false
   loadCalls()
 }
+function selectVoiceOperation(operation: string) {
+  callFilters.module = 'studio'
+  callFilters.provider = 'xai'
+  callFilters.operation = operation
+}
 const appliedCalls = ref<IaCallFilters>({ ...callFilters })
 const testFilterLabels = { exclude: 'Uso dos módulos (excluir testes de conexão)', include: 'Uso dos módulos e testes de conexão', only: 'Somente testes de conexão' }
-const callDescription = computed(() => [appliedCalls.value.module ? label(appliedCalls.value.module) : 'Todos os módulos', appliedCalls.value.provider ? label(appliedCalls.value.provider) : 'Todos os provedores', appliedCalls.value.model || 'Todos os modelos', appliedCalls.value.operation || 'Todas as operações', testFilterLabels[appliedCalls.value.tests]].join(' · '))
+const callDescription = computed(() => [appliedCalls.value.module ? label(appliedCalls.value.module) : 'Todos os módulos', appliedCalls.value.provider ? label(appliedCalls.value.provider) : 'Todos os provedores', appliedCalls.value.model || 'Todos os modelos', appliedCalls.value.operation ? label(appliedCalls.value.operation) : 'Todas as operações', testFilterLabels[appliedCalls.value.tests]].join(' · '))
 const tokenMetrics = [
   { key: 'inputTokens', label: 'Tokens de entrada' }, { key: 'outputTokens', label: 'Tokens de saída' }, { key: 'totalTokens', label: 'Tokens totais' },
   { key: 'cachedInputTokens', label: 'Tokens de entrada em cache' }, { key: 'reasoningTokens', label: 'Tokens de raciocínio' },
@@ -221,11 +251,44 @@ const usage = ref<IaUsage | null>(null), error = ref(''), loading = ref(false)
 const filters = reactive<IaFilters>({ ...iaRange(), module: '', provider: '', model: '' })
 const applied = ref<IaFilters>({ ...filters })
 const states = ['pendente', 'executando', 'concluida', 'erro', 'cancelada', 'aplicada']
-const label = (s: string) => iaLabels[s] || s
+const label = (s: string) => iaLabels[s] || iaVoiceOperationLabels[s] || s
 const number = (n: number) => n.toLocaleString('pt-BR')
 const dateOnly = (s: string) => s.split('-').reverse().join('/')
 const dateTime = (s: string | null) => s ? new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' }).format(new Date(s)) : '—'
 const duration = (n: number | null) => n === null ? 'Sem amostra' : `${n.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s`
+function connectionDuration(seconds: number) {
+  const rounded = Math.round(seconds)
+  if (rounded < 60) return duration(seconds)
+  const minutes = Math.floor(rounded / 60)
+  return rounded % 60 ? `${number(minutes)} min ${rounded % 60} s` : `${number(minutes)} min`
+}
+const voiceRows = computed(() => {
+  const report = calls.value
+  const voice = report?.voice
+  if (!report || !voice) return []
+  const voiceGroups = report.groups.filter(group => group.module === 'studio' && group.provider === 'xai')
+  const costsFor = (operations: string[]) => Array.from(iaCompare(voiceGroups.filter(
+    group => operations.includes(group.operation)), 'provider')[0]?.costs.values() ?? [])
+  const rows = []
+  const realtimeCosts = costsFor(['realtime-conexao', 'realtime-resposta'])
+  if (voice.sessions || voice.responses || voiceGroups.some(group => group.operation === 'realtime-conexao')) rows.push({
+    operation: 'realtime-sessao',
+    usage: voice.sessions ? `${number(voice.sessions)} ${voice.sessions === 1 ? 'sessão' : 'sessões'} · ${connectionDuration(voice.sessionSeconds)}` : 'Duração de sessão indisponível',
+    detail: `${number(voice.responses)} respostas registradas`,
+    estimate: voice.sessionEstimate,
+    rate: 'US$ 0,08 por minuto de conexão',
+    costs: realtimeCosts
+  })
+  if (voice.ttsAttempts) rows.push({
+    operation: 'realtime-tts',
+    usage: voice.ttsSamples ? `${number(voice.ttsCharacters)} caracteres` : 'Total de caracteres indisponível',
+    detail: `${number(voice.ttsSamples)} de ${number(voice.ttsAttempts)} chamadas com caracteres usados na estimativa`,
+    estimate: voice.ttsEstimate,
+    rate: 'US$ 15 por milhão de caracteres',
+    costs: costsFor(['realtime-tts'])
+  })
+  return rows
+})
 const maxDay = computed(() => Math.max(1, ...(usage.value?.days.map(d => d.total) || [])))
 const modelOptions = computed(() => [...new Set([...(usage.value?.models || []), ...(filters.model ? [filters.model] : [])])])
 const appliedDescription = computed(() => [applied.value.module ? label(applied.value.module) : 'Todos os módulos', applied.value.provider ? label(applied.value.provider) : 'Todos os provedores', applied.value.model || 'Todos os modelos'].join(' · '))

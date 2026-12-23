@@ -37,7 +37,8 @@ public sealed class AiProviderAttempt(IAiUsageRecorder? recorder, string module,
             || currency is not {Length:3} || !currency.All(c => c is >= 'A' and <= 'Z')) return (null, null);
         return (n, currency);
     }
-    public async Task CompleteAsync(AiUsageOutcome outcome, JsonElement metadata = default, string? responseId = null, bool snakeCase = false, string? reportedModel = null)
+    public async Task CompleteAsync(AiUsageOutcome outcome, JsonElement metadata = default, string? responseId = null,
+        bool snakeCase = false, string? reportedModel = null, long? inputCharacters = null, DateTimeOffset? finishedAtUtc = null)
     {
         if (Interlocked.Exchange(ref _recorded, 1) != 0 || recorder is null) return;
         var usage = snakeCase && metadata.ValueKind == JsonValueKind.Object && metadata.TryGetProperty("usage", out var u) ? u : metadata;
@@ -50,7 +51,7 @@ public sealed class AiProviderAttempt(IAiUsageRecorder? recorder, string module,
         try
         {
             await recorder.RecordAsync(new AiUsageEvent(_id, module, provider, Safe(reportedModel, 120) ?? Text(metadata, "model"), operation, false,
-                _started, DateTimeOffset.UtcNow, outcome,
+                _started, finishedAtUtc ?? DateTimeOffset.UtcNow, outcome,
                 InputTokens: Count(usage, snakeCase ? "input_tokens" : "inputTokens"),
                 OutputTokens: Count(usage, snakeCase ? "output_tokens" : "outputTokens"),
                 TotalTokens: Count(usage, snakeCase ? "total_tokens" : "totalTokens"),
@@ -59,7 +60,8 @@ public sealed class AiProviderAttempt(IAiUsageRecorder? recorder, string module,
                 CachedInputTokens: snakeCase ? Count(inputDetails, "cached_tokens") : Count(usage, "cachedInputTokens"),
                 ReasoningTokens: snakeCase ? Count(outputDetails, "reasoning_tokens") : Count(usage, "reasoningTokens"),
                 AudioInputTokens: snakeCase ? Count(inputDetails, "audio_tokens") : null,
-                AudioOutputTokens: snakeCase ? Count(outputDetails, "audio_tokens") : null), CancellationToken.None);
+                AudioOutputTokens: snakeCase ? Count(outputDetails, "audio_tokens") : null,
+                InputCharacters: inputCharacters), CancellationToken.None);
         }
         catch { /* Metering must not replace the provider result or leak provider payloads. */ }
     }

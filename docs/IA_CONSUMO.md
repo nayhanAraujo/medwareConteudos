@@ -10,7 +10,16 @@ O painel consulta dois históricos independentes e permite testar manualmente as
 
 **Consumo** abre com os últimos 30 dias em Brasília. Escolha 7, 30 ou 90 dias ou ajuste as datas, o módulo e o provedor. Em **Mais filtros**, selecione o modelo, a operação e a inclusão dos testes de conexão. Use **Aplicar** para atualizar a consulta ou **Limpar** para voltar ao padrão. Trocar de aba preserva os resultados e filtros da página.
 
-A taxa de falhas divide as falhas por todas as tentativas registradas, incluindo cancelamentos no denominador. Sem tentativas, a taxa fica sem dados. O gráfico e a tabela diária mostram os dias com registros. Compare por módulo, provedor ou par de modelos solicitado e retornado. O detalhamento de tokens mostra a cobertura de cada categoria. Custos permanecem separados por moeda, sem estimativa ou conversão.
+A taxa de falhas divide as falhas por todas as tentativas registradas, incluindo cancelamentos no denominador. Sem tentativas, a taxa fica sem dados. O gráfico e a tabela diária mostram os dias com registros. Compare por módulo, provedor, operação ou par de modelos solicitado e retornado. O detalhamento de tokens mostra a cobertura de cada categoria. Custos informados permanecem separados por moeda.
+
+### Consumo de voz do Studio
+
+Em **Mais filtros**, escolha **Conversação contínua** ou **Responder por voz** e clique em **Aplicar**. A seção **Voz do Studio** mostra uso registrado, custo estimado em USD e custo informado pelo provedor em colunas próprias.
+
+- **Conversação contínua** registra uma sessão em `realtime-sessao`, da abertura até o encerramento do WebSocket, inclusive nas sessões sem respostas. Pausas com a conexão ainda aberta entram no tempo. A estimativa usa US$ 0,08 por minuto observado. Os eventos `realtime-resposta` continuam representando respostas individuais com seus tokens e, quando disponível, seu custo informado. Sessões não aumentam a contagem de tentativas e não duplicam tokens. [Tarifa Speech to Speech](https://docs.grok.com/developers/models/speech-to-speech)
+- **Responder por voz** registra chamadas `realtime-tts` e a quantidade de caracteres enviados. A estimativa usa US$ 15 por milhão de caracteres nas chamadas que geraram áudio com sucesso. Confirmações reaproveitadas do cache não geram chamada nem custo estimado. [Tarifa Text to Speech](https://docs.grok.com/developers/models/text-to-speech)
+- Períodos são atribuídos pela data de início em Brasília. A estimativa cobre apenas as medições disponíveis, sem reconstruir duração ou caracteres anteriores à coleta. O registro da sessão é finalizado no encerramento. Se a API for interrompida abruptamente, uma sessão em andamento pode ficar sem registro.
+- Os valores estimados não compõem a coluna de custo informado pelo provedor. Para conferir a cobrança efetiva, use o [Usage Explorer da xAI](https://docs.grok.com/console/usage).
 
 **Integrações e testes** reúne o inventário e a verificação manual. **Análises de Orçamentos** mantém filtros e contagens próprios. Uma análise pode envolver mais de uma tentativa.
 
@@ -68,7 +77,7 @@ Os endpoints enviam `Cache-Control: no-store`. Filtros inválidos retornam HTTP 
 
 ## Registro central de chamadas
 
-`GET /api/web/ia/chamadas` aceita `from`, `to`, `module`, `provider`, `model`, `operation` e `tests=exclude|include|only`. O padrão exclui testes de conexão; essa classificação não representa o ambiente de implantação. Os limites de período e o fuso são os mesmos da consulta antiga; aqui o recorte é por `DTHRINICIO`, não pela criação de uma análise comercial.
+`GET /api/web/ia/chamadas` aceita `from`, `to`, `module`, `provider`, `model`, `operation` e `tests=exclude|include|only`. O padrão exclui testes de conexão; essa classificação não representa o ambiente de implantação. Os limites de período e o fuso são os mesmos da consulta antiga; aqui o recorte é por `DTHRINICIO`, não pela criação de uma análise comercial. A operação `realtime-sessao` inclui também `realtime-resposta` e `realtime-conexao` para consultar o fluxo completo de conversação contínua. O objeto `voice` devolve medições agregadas e estimativas separadas de `summary.costs`.
 
 Cada tentativa instrumentada produz um evento final com identificador próprio, módulo, operação, provedor, modelo solicitado, modelo retornado quando disponível, horários UTC, resultado, identificador opaco do provedor e versão do adaptador. Uma nova tentativa do provedor recebe outro identificador; repetir a persistência do mesmo evento não duplica a chamada. Conflitos são rejeitados e sinalizados.
 
@@ -82,7 +91,7 @@ No Cursor, a unidade é uma execução nova do SDK, que pode envolver várias in
 - Ausência é `null`, exibida como **Não informado pelo provedor**. Zero somente quando explicitamente retornado.
 - Cada métrica informa a quantidade de chamadas com amostra, para distinguir uma soma parcial da cobertura integral.
 - Não calcular tokens por caracteres, palavras, arquivos, áudio ou duração.
-- Custos exigem valor e moeda informados pelo provedor. Não usar preços do catálogo, tabela de tarifas, saldo, tokens ou câmbio. Sem esses dados, não há custo registrado.
+- O custo informado exige valor e moeda retornados pelo provedor. As estimativas de voz usam as tarifas e medições da seção anterior, sem preencher o custo informado.
 - Dinheiro usa `DECIMAL(28,12)` no banco e `decimal` no servidor, sem arredondamento silencioso. Custos agregados são separados por moeda e serializados como texto decimal para preservar precisão no navegador.
 - A duração mede o intervalo observado pela integração, podendo incluir bridge e rede. Não representa tempo faturado.
 - As métricas antigas de `ORCAMENTOANALISE` não são somadas a `IACONSUMO`: uma análise comercial pode envolver múltiplas chamadas.
@@ -122,6 +131,8 @@ Ordem de implantação, somente no alvo expressamente autorizado:
 3. No deploy pelo pipeline, `Deploy-IisRelease.ps1` executa `--migrate-database` no novo release, incluindo a etapa `ia-consumo`, antes de trocar os caminhos do IIS. O processo usa `Production` e o `appsettings.Production.local.json` copiado de `SecretsFile`; conferir host, porta e banco desse arquivo antes de aprovar. Como alternativas manuais, aplicar `docs/sql/scripts/2026-12-13-iaconsumo.sql` ou executar a API com `--migrate-ia-consumo`, usando a configuração correta do alvo. Não é necessário executar as alternativas quando o pipeline já aplicou a migração. O migrador é repetível e não roda automaticamente no startup normal.
 4. Publicar API, frontend e ambos os bridges com seus helpers `usage.mjs`. O bridge do Studio precisa também de `test-credentials.mjs` e dependências instaladas pelo lockfile.
 5. Reiniciar somente os componentes envolvidos, se necessário, e conferir a saúde da fila e a consulta administrativa. Testes reais de chave são manuais; esta validação de desenvolvimento não os executa.
+
+A etapa `ia-consumo` também acrescenta a coluna anulável `CARACTERESENTRADA` para a métrica de síntese. A alteração preserva dados e hashes dos eventos anteriores e deve preceder a publicação da nova API. Em rollback do código, mantenha a coluna e o histórico.
 
 A migração valida a estrutura existente e aborta se encontrar esquema incompatível; não apaga histórico nem corrige uma tabela desconhecida silenciosamente. Antes do commit, usar rollback em caso de erro. Depois do commit, eventual rollback da aplicação deve preservar tabela, dados e fila. Não há backfill de tokens ou custos antigos.
 

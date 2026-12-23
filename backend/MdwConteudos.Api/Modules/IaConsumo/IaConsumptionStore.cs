@@ -35,16 +35,16 @@ public sealed class IaConsumptionStore(IFirebirdConnectionFactory db) : IIaConsu
                 INSERT INTO IACONSUMO(CODTENTATIVA,MODULO,PROVEDOR,MODELO,OPERACAO,TESTE,
                 DTHRINICIO,DTHRFIM,RESULTADO,TOKENSENTRADA,TOKENSSAIDA,TOKENSTOTAL,CUSTOREAL,MOEDA,
                 MODELOSOLICITADO,CODRESPOSTAPROVEDOR,TOKENSCACHE,TOKENSRACIOCINIO,TOKENSAUDIOENTRADA,
-                TOKENSAUDIOSAIDA,VERSAOADAPTADOR,RESUMOEVENTO,DTHRCRIACAO)
+                TOKENSAUDIOSAIDA,VERSAOADAPTADOR,RESUMOEVENTO,DTHRCRIACAO,CARACTERESENTRADA)
                 VALUES(@key,@Module,@Provider,@Model,@Operation,@test,@start,@end,@outcome,
                 @InputTokens,@OutputTokens,@TotalTokens,@ActualCost,@Currency,@RequestedModel,
                 @ProviderResponseId,@CachedInputTokens,@ReasoningTokens,@AudioInputTokens,
-                @AudioOutputTokens,@AdapterVersion,@hash,@created)
+                @AudioOutputTokens,@AdapterVersion,@hash,@created,@InputCharacters)
                 """, new { key, e.Module, e.Provider, e.Model, e.Operation, test = e.IsTest ? 1 : 0,
                 start = e.StartedAtUtc.UtcDateTime, end = e.FinishedAtUtc.UtcDateTime, outcome = (int)e.Outcome,
                 e.InputTokens, e.OutputTokens, e.TotalTokens, e.ActualCost, e.Currency, e.RequestedModel,
                 e.ProviderResponseId, e.CachedInputTokens, e.ReasoningTokens, e.AudioInputTokens,
-                e.AudioOutputTokens, e.AdapterVersion, hash, created = DateTime.UtcNow }, cancellationToken: ct));
+                e.AudioOutputTokens, e.AdapterVersion, hash, created = DateTime.UtcNow, e.InputCharacters }, cancellationToken: ct));
             return true;
         }
         catch (FirebirdSql.Data.FirebirdClient.FbException ex) when (ex.SQLSTATE == "23000")

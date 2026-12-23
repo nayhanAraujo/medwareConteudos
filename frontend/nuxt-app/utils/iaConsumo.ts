@@ -41,9 +41,21 @@ export interface IaCallTotals {
   reasoningTokens: IaMetric; audioInputTokens: IaMetric; audioOutputTokens: IaMetric
   averageDurationSeconds: number | null; durationSamples: number; costs: IaCurrency[]
 }
+export const iaVoiceOperationLabels: Record<string, string> = {
+  'realtime-sessao': 'Conversação contínua',
+  'realtime-resposta': 'Conversação contínua · Resposta',
+  'realtime-conexao': 'Conversação contínua · Conexão',
+  'realtime-tts': 'Responder por voz'
+}
+export interface IaVoiceConsumption {
+  sessions: number; sessionSeconds: number; responses: number
+  ttsAttempts: number; ttsSamples: number; ttsCharacters: number
+  sessionEstimate: IaCurrency | null; ttsEstimate: IaCurrency | null
+}
 export interface IaCallReport {
   sourceStatus: string; message: string | null; period: { from: string; to: string }; timeZone: string; tests: string
   summary: IaCallTotals | null
+  voice?: IaVoiceConsumption | null
   groups: { module: string; provider: string; model: string | null; requestedModel?: string | null; operation: string; isTest: boolean; day: string; totals: IaCallTotals }[]
   recording: { status: string; pending: number; quarantined: number; detectedGaps: number; gapCountComplete: boolean }
   queriedAtUtc: string
@@ -65,7 +77,7 @@ export function iaCostText(cost: IaCurrency) {
   return `${cost.currency} ${match[1]}${integer}${fraction ? ',' + fraction : ''}`
 }
 
-export type IaDimension = 'module' | 'provider' | 'model' | 'day'
+export type IaDimension = 'module' | 'provider' | 'model' | 'operation' | 'day'
 
 // The API uses DECIMAL(28,12). Add integer units before formatting for display.
 function costUnits(value: IaCurrency['total']) {
