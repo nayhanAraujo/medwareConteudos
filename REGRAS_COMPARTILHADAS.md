@@ -101,3 +101,5 @@ Caminho canônico: REGRAS_COMPARTILHADAS.md na raiz do projeto.
 - 14/12/2026 — [Assistente MRD](docs/STUDIO_MRD.md#chat-e-trabalho-associado) insere variáveis nativas por nome ou código acima ou abaixo de uma referência, preservando o par de colunas em tabelas de cadastro. Validado no Ecocardiograma V3 com Solicitante e Matric.
 
 - 14/12/2026 — [Chat do MRD](docs/STUDIO_MRD.md#chat-e-trabalho-associado) identifica a origem de cada resposta. A API informa o modelo configurado e o editor distingue regras locais, alternativa local e falha sem alternativa.
+
+- 22/12/2026 — [Responder por voz](docs/STUDIO_VOZ_GUIADO.md#responder-por-voz) começa desligado nos dois modos. A confirmação usa frases fixas do Grok TTS vinculadas à alteração efetiva e à fala atual. Testes simulados aprovados. Pendente validação com microfone e xAI reais.

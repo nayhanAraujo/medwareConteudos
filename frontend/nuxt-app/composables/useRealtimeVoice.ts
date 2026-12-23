@@ -181,7 +181,70 @@ export function useRealtimeVoice(options?: { confirmPositions?: () => void; inte
     }
   }
 
+  const voiceReplies = ref(false)
+  const replying = ref(false)
+  const replyWarning = ref('')
+  let speechGroup = ''
+  let lastDocument = ''
+  let replyRequest: AbortController | null = null
+  let playback: AudioBufferSourceNode | null = null
+  let loudFrames = 0
+
+  function interruptReply() {
+    replyRequest?.abort()
+    replyRequest = null
+    playback?.stop()
+    playback = null
+    replying.value = false
+    loudFrames = 0
+  }
+
+  watch(voiceReplies, () => {
+    interruptReply()
+    replyWarning.value = ''
+  }, { flush: 'sync' })
+
+  async function acknowledge(event: { operation?: string; speechGroup?: string }) {
+    const audioContext = context
+    if (!voiceReplies.value || !audioContext || !listening.value || speaking.value ||
+        !event.operation || !speechGroup || event.speechGroup !== speechGroup || options?.audioSuspended?.()) return
+    interruptReply()
+    const request = new AbortController()
+    replyRequest = request
+    replyWarning.value = ''
+    const base = String(config.public.apiBase || '').replace(/\/$/, '')
+    try {
+      const response = await fetch(base + '/api/voice/realtime/reply/' + encodeURIComponent(event.operation), {
+        method: 'POST', signal: request.signal, headers: { Authorization: 'Bearer ' + auth.token }
+      })
+      if (!response.ok) throw new Error('TTS')
+      const buffer = await audioContext.decodeAudioData(await response.arrayBuffer())
+      if (request.signal.aborted || audioContext !== context || options?.audioSuspended?.()) return
+      const source = audioContext.createBufferSource()
+      source.buffer = buffer
+      source.connect(audioContext.destination)
+      source.onended = () => {
+        source.disconnect()
+        if (playback === source) {
+          playback = null
+          replying.value = false
+        }
+      }
+      source.start()
+      playback = source
+      replying.value = true
+    } catch {
+      if (!request.signal.aborted) replyWarning.value = 'Alteração aplicada. Áudio de confirmação indisponível.'
+    } finally {
+      if (replyRequest === request) replyRequest = null
+    }
+  }
+
   function captureFrame(frame: ArrayBuffer) {
+    if (playback || replyRequest) {
+      loudFrames = studioMicLevel(frame) >= 0.125 ? loudFrames + 1 : 0
+      if (loudFrames >= 2 || options?.audioSuspended?.()) interruptReply()
+    }
     if (options?.audioSuspended?.()) {
       micLevel.value = 0
       wakeBuffer = []
@@ -213,6 +276,8 @@ export function useRealtimeVoice(options?: { confirmPositions?: () => void; inte
   }
 
   async function releaseMicrophone() {
+    interruptReply()
+    speechGroup = ''
     listening.value = false
     micLevel.value = 0
     node?.disconnect(); muted?.disconnect()
@@ -244,6 +309,7 @@ export function useRealtimeVoice(options?: { confirmPositions?: () => void; inte
   }
 
   async function pause() {
+    interruptReply()
     if (wakeState.value !== 'off') { await stop(); return }
     if (!listening.value || !node || pausing) return
     pausing = true
@@ -281,6 +347,7 @@ export function useRealtimeVoice(options?: { confirmPositions?: () => void; inte
     hub.on('SessionReady', e => {
       if (!belongs(e)) return
       connected.value = true; revision.value = e.revision
+      lastDocument = JSON.stringify(e.draft?.document ?? null)
       if (e.draft) options?.onDraft?.(e.draft, false)
       else { store.updateCamposScript(e.camposScriptJson,e.documentHash); store.revision = e.revision }
     })
@@ -289,6 +356,9 @@ export function useRealtimeVoice(options?: { confirmPositions?: () => void; inte
       if (e.draft) {
         revision.value = e.revision
         options?.onDraft?.(e.draft, true)
+        const snapshot = JSON.stringify(e.draft.document ?? null)
+        if (snapshot !== lastDocument) void acknowledge(e)
+        lastDocument = snapshot
         appliedChanges.value++
         return
       }
@@ -300,11 +370,17 @@ export function useRealtimeVoice(options?: { confirmPositions?: () => void; inte
       store.revision = e.revision
       if (changed) {
         options?.onTemporaryChange?.(before)
+        void acknowledge(e)
         appliedChanges.value++
       }
     })
     hub.on('SpeechState', e => {
       if (!belongs(e)) return
+      if (e.speaking) {
+        interruptReply()
+        speechGroup = e.speechGroup || ''
+        replyWarning.value = ''
+      }
       speaking.value = e.speaking
       if (e.speaking) turnPending.value = true
       if (!detector || !['command', 'processing'].includes(wakeState.value)) return
@@ -457,5 +533,5 @@ export function useRealtimeVoice(options?: { confirmPositions?: () => void; inte
   }
   onMounted(() => document.addEventListener('visibilitychange', onVisibilityChange))
   onBeforeUnmount(() => { disposed = true; document.removeEventListener('visibilitychange', onVisibilityChange); void stop() })
-  return { connected, listening, starting, saving, speaking, processing, turnPending, error, wakeLoadFailed, measureNotice, activity, proposal, revision, start, pause, listen, stop, confirmSave, setContext, wakeAvailable, wakeState, wakeNotice, wakeDeadline, micLevel, appliedChanges, enableWake }
+  return { connected, listening, starting, saving, speaking, processing, turnPending, error, wakeLoadFailed, measureNotice, activity, proposal, revision, start, pause, listen, stop, confirmSave, setContext, wakeAvailable, wakeState, wakeNotice, wakeDeadline, micLevel, appliedChanges, enableWake, voiceReplies, replying, replyWarning }
 }

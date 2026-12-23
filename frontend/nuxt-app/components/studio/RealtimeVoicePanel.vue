@@ -4,7 +4,7 @@ import type { CampoScript } from '~/types/voice'
 import type {StudioVariable} from '~/types/studioDraft'
 const props = defineProps<{ confirmPositions?: () => void; friendly?: boolean; awaitingChoice?: boolean; sectionName?: string; itemName?: string; audioSuspended?: boolean; catalog?: StudioVariable[]; draftId?: string; context?: { revision: number; sectionId: string | null; itemId: string | null } }>()
 const emit = defineEmits<{ normality:[text:string]; active: [value: boolean]; mutating: [value: boolean]; updated: [draft: any, applied: boolean]; temporaryChange: [before: CampoScript[]]; choice: [choice: any]; blocked: [block:any]; fallback: [] }>()
-const { connected, listening, starting, saving, speaking, processing, turnPending, error, wakeLoadFailed, measureNotice, activity, proposal, start, pause, listen, stop, confirmSave, setContext, wakeAvailable, wakeState, wakeNotice, wakeDeadline, micLevel, appliedChanges, enableWake } = useRealtimeVoice({ confirmPositions: props.confirmPositions, interactiveChoices: props.friendly, onNormality:text=>emit("normality",text), draftId: () => props.draftId, onDraft: (draft, applied) => emit('updated', draft, applied), onTemporaryChange: before => emit('temporaryChange', before), onChoice: choice => emit('choice', choice), onBlocked: block=>emit('blocked',block), summarize: (name,result)=>props.friendly ? studioActionSummary(name,result,props.catalog) : '', selection: () => props.context, audioSuspended: () => !!props.audioSuspended, wakeBlocked: () => !!props.awaitingChoice })
+const { connected, listening, starting, saving, speaking, processing, turnPending, error, wakeLoadFailed, measureNotice, activity, proposal, start, pause, listen, stop, confirmSave, setContext, wakeAvailable, wakeState, wakeNotice, wakeDeadline, micLevel, appliedChanges, enableWake, voiceReplies, replying, replyWarning } = useRealtimeVoice({ confirmPositions: props.confirmPositions, interactiveChoices: props.friendly, onNormality:text=>emit("normality",text), draftId: () => props.draftId, onDraft: (draft, applied) => emit('updated', draft, applied), onTemporaryChange: before => emit('temporaryChange', before), onChoice: choice => emit('choice', choice), onBlocked: block=>emit('blocked',block), summarize: (name,result)=>props.friendly ? studioActionSummary(name,result,props.catalog) : '', selection: () => props.context, audioSuspended: () => !!props.audioSuspended, wakeBlocked: () => !!props.awaitingChoice })
 const voicePhase = computed(() => {
   if (props.awaitingChoice || props.audioSuspended || !listening.value) return 'idle'
   if (processing.value || wakeState.value === 'processing') return 'processing'
@@ -92,6 +92,13 @@ onMounted(async () => {
       </select>
     </label>
     <p v-if="target" class="mb-3 text-xs text-ds-muted">Ao confirmar um salvamento, a composição do modelo selecionado será substituída pelo rascunho atual.</p>
+    <label class="mb-2 flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+      <input v-model="voiceReplies" type="checkbox" class="size-4 accent-ds-primary">
+      <i class="bi bi-volume-up" aria-hidden="true" /> Responder por voz
+    </label>
+    <p v-if="voiceReplies && (replying || replyWarning)" role="status" class="mb-2 text-sm text-ds-text-secondary">
+      {{ replying ? 'Grok está falando' : replyWarning }}
+    </p>
     <div class="flex flex-wrap gap-2">
       <StudioDsButton v-if="!connected && wakeState === 'off'" :loading="starting" icon="bi-mic" :class="friendly?'w-full min-h-14 text-lg':''" @click="start(target)">{{ friendly ? 'Iniciar edição por voz' : 'Conectar agente' }}</StudioDsButton>
       <StudioDsButton v-if="friendly && wakeAvailable && !connected && wakeState === 'off'" variant="secondary" :disabled="starting" @click="enableWake(target)">Ativar por “Olá, assistente”</StudioDsButton>

@@ -36,6 +36,11 @@ function fixture(options, wake = false, loadFails = false, clock = {}) {
       audioWorklet = {async addModule() {}}
       async resume() {}
       async close() {}
+      async decodeAudioData() { return {} }
+      createBufferSource() {
+        return { connect() {}, disconnect() {}, start() { calls.push({name:'play'}) },
+          stop() { calls.push({name:'interrupt'}) } }
+      }
       createGain() { return { gain:{}, connect() {}, disconnect() {} } }
       createMediaStreamSource() { return { connect:node => node } }
     },
@@ -55,6 +60,44 @@ function fixture(options, wake = false, loadFails = false, clock = {}) {
   const create = new Function(...Object.keys(deps), `${code}; return useRealtimeVoice;`)(...Object.values(deps))
   return { client: create(options), events, calls, store, stopTrack, detect: () => detect(), frame: frame => worklet.port.onmessage({data:frame}) }
 }
+
+for (const integrated of [false,true]) test('spoken feedback follows confirmed revisions and stops on speech, integrated='+integrated, async () => {
+  let requests = 0
+  const f = fixture(undefined,false,false,{fetch:async () => {
+    requests++
+    return {ok:true, arrayBuffer:async()=>new ArrayBuffer(4)}
+  }})
+  await f.client.start()
+  const emit = (name,data) => f.events.get(name)({sessionId:'draft-1',speechGroup:'turn',...data})
+  const change = (revision,id) => emit('DraftUpdated',{revision,operation:'mover_medida',
+    ...(integrated ? {draft:{document:{id}}} : {camposScriptJson:JSON.stringify({camposScript:[{id}]})})})
+  emit('SpeechState',{speaking:true})
+  emit('SpeechState',{speaking:false})
+  change(1,1)
+  assert.equal(f.client.voiceReplies.value,false)
+  f.client.voiceReplies.value=true
+  emit('ToolCompleted',{name:'buscar_medidas',result:{status:'completed'}})
+  emit('ToolFailed',{name:'mover_medida',result:{}})
+  change(2,1)
+  assert.equal(requests,0)
+  change(3,2)
+  change(3,2)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(requests,1)
+  assert.equal(f.client.replying.value,true)
+  const loud = new Int16Array(960).fill(8000).buffer
+  f.frame(loud)
+  f.frame(loud)
+  assert.ok(f.calls.some(c=>c.name==='interrupt'))
+  change(4,3)
+  emit('SpeechState',{speaking:true,speechGroup:'next'})
+  emit('SpeechState',{speaking:false,speechGroup:'next'})
+  change(5,4)
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(f.calls.filter(c=>c.name==='play').length,1)
+  assert.equal(requests,2)
+  await f.client.stop()
+})
 
 test('a model load failure is identified before connecting to the voice server', async () => {
   const f = fixture(undefined, true, true)

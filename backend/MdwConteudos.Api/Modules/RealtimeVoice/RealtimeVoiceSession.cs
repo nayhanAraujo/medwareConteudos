@@ -80,7 +80,7 @@ public sealed class RealtimeVoiceSession
     public Guid Id => _stored.Id;
     public bool IsStopped => _sessionToken.IsCancellationRequested;
     public string? StartupFailureReason { get; private set; }
-    private sealed record Call(string Id, string Response, string Name, string Arguments, string Group, long Generation, CancellationToken Token, long Revision, string OperationGroup, long ChoiceEpoch, RealtimeSelection? Selection);
+    private sealed record Call(string Id, string Response, string Name, string Arguments, string Group, long Generation, CancellationToken Token, long Revision, string OperationGroup, long ChoiceEpoch, RealtimeSelection? Selection, string SpeechGroup);
     private sealed record Turn(string Group, RealtimeSelection? Selection);
     private sealed class Batch(Turn turn) { public Turn Turn { get; } = turn; public int Pending; public bool Closed; public bool Continued; public bool Cancelled; public bool AwaitingChoice; }
     private sealed record Proposal(string Id, long Revision, SalvarComposicaoRequest Composition);
@@ -296,6 +296,7 @@ public sealed class RealtimeVoiceSession
             {
                 var speaking = type.EndsWith("started");
                 string turnId;
+                string speechGroup;
                 lock (_gate)
                 {
                     if (speaking)
@@ -307,10 +308,11 @@ public sealed class RealtimeVoiceSession
                             _speechTurns[inputId.GetString()!] = _turn.Group;
                         }
                     }
+                    speechGroup = _turn.Group;
                     turnId = e.TryGetProperty("item_id", out var speechId)
                         ? _speechTurns.GetValueOrDefault(speechId.GetString()!, _turn.Group) : _turn.Group;
                 }
-                await _emit("SpeechState", new { sessionId = Id, turnId, speaking });
+                await _emit("SpeechState", new { sessionId = Id, turnId, speaking, speechGroup });
             }
             else if (type == "conversation.item.input_audio_transcription.completed")
             {
@@ -412,7 +414,7 @@ public sealed class RealtimeVoiceSession
             // Log before publishing: a consumer may run as soon as TryWrite succeeds.
             TraceDispatch(id, "enqueueing");
             if (!_tools.Writer.TryWrite(new Call(id, response, name, arguments, group, generation, cts.Token,
-                Interlocked.Read(ref _persistentRevision), _persistentId.HasValue ? batch.Turn.Group : group, choiceEpoch, batch.Turn.Selection)))
+                Interlocked.Read(ref _persistentRevision), _persistentId.HasValue ? batch.Turn.Group : group, choiceEpoch, batch.Turn.Selection, batch.Turn.Group)))
             {
                 _choiceGate.EndSearch(id);
                 throw new InvalidOperationException("Tool queue saturated.");
@@ -491,7 +493,7 @@ public sealed class RealtimeVoiceSession
                     if (payload.TryGetProperty("draft", out var updated))
                     {
                         Interlocked.Exchange(ref _persistentRevision, updated.GetProperty("revision").GetInt64());
-                        await _emit("DraftUpdated", new { sessionId = Id, revision = _persistentRevision, draft = updated, commandId, callId = call.Id });
+                        await _emit("DraftUpdated", new { sessionId = Id, speechGroup = call.SpeechGroup, operation = call.Name, revision = _persistentRevision, draft = updated, commandId, callId = call.Id });
                     }
                     if (payload.TryGetProperty("candidates", out var candidates) && candidates.GetArrayLength() == 0)
                         result = new { status = "measure_not_found", message = StudioMeasureQueries.NotFoundMessage };
@@ -520,7 +522,7 @@ public sealed class RealtimeVoiceSession
                         Interlocked.Exchange(ref _persistentRevision, _stored.ImportedRevision);
                         _store.Update(_stored);
                         result = new { status = "completed", revision = _stored.ImportedRevision, document = ImportedVoiceEditor.Document(_stored), warnings = edit.Warnings };
-                        await _emit("DraftUpdated", new { sessionId = Id, revision = _stored.ImportedRevision, camposScriptJson = _expectedJson, documentHash = StudioDraftService.Hash(_stored.ImportedDocumentJson??_stored.CamposScriptJson), callId = call.Id });
+                        await _emit("DraftUpdated", new { sessionId = Id, speechGroup = call.SpeechGroup, operation = call.Name, revision = _stored.ImportedRevision, camposScriptJson = _expectedJson, documentHash = StudioDraftService.Hash(_stored.ImportedDocumentJson??_stored.CamposScriptJson), callId = call.Id });
                     }
                 }
                 else if (call.Name == "buscar_medidas")
@@ -578,7 +580,7 @@ public sealed class RealtimeVoiceSession
                                 Interlocked.Exchange(ref _persistentRevision, _draft.Revision);
                                 _store.Update(_stored);
                             }
-                            await _emit("DraftUpdated", new { sessionId = Id, revision = _draft.Revision, camposScriptJson = _expectedJson, documentHash = StudioDraftService.Hash(_stored.CamposScriptJson), callId = call.Id });
+                            await _emit("DraftUpdated", new { sessionId = Id, speechGroup = call.SpeechGroup, operation = call.Name, revision = _draft.Revision, camposScriptJson = _expectedJson, documentHash = StudioDraftService.Hash(_stored.CamposScriptJson), callId = call.Id });
                         }
                     }
                     finally { _mutation.Release(); }

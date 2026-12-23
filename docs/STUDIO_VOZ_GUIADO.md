@@ -75,6 +75,24 @@ O movimento usa o sincronizador JSON existente e o histórico de importados.
 No modelo temporário convencional, o JSON é adaptado para o comando estrutural
 durante a operação e continua armazenado na sessão temporária.
 
+## Responder por voz
+
+Na Conversação contínua, marque **Responder por voz** no painel do assistente.
+A opção começa desligada ao abrir o painel. No integrado e no temporário,
+uma mudança efetiva recebida em DraftUpdated para a fala atual permite tocar
+uma confirmação curta da operação. Buscas, sugestões, erros e revisões
+repetidas ficam silenciosos. A fala seguinte, a pausa, o encerramento e a
+desmarcação interrompem a reprodução e descartam áudio atrasado.
+
+A API sintetiza frases fixas em português brasileiro via xAI TTS com a chave
+da voz em tempo real. O servidor reutiliza cada clipe em memória até o
+reinício. A operação de consumo é realtime-tts. O áudio livre da sessão
+Realtime continua descartado. Se a síntese falhar, confira a confirmação visual.
+
+Para testar, mova uma medida, interrompa a confirmação com outro comando
+e faça uma busca ambígua. Confira a ordem na tela, a interrupção do áudio e
+o silêncio enquanto a escolha estiver pendente. Repita nos dois modos.
+
 ## Piloto de edição com gestos
 
 No ambiente do **frontend Nuxt**, defina `NUXT_PUBLIC_STUDIO_GESTURES=true` e
